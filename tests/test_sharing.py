@@ -45,7 +45,7 @@ def make_settings(**overrides):
         "APP_SECRET": "test-secret",
         "CODE_LENGTH": "8",
         "SHARE_TTL_SECONDS": "3600",
-        "MAX_TEXT_LENGTH": "50",
+        "MAX_TEXT_LENGTH": "100",
     }
 
     values.update(overrides)
@@ -139,7 +139,7 @@ class SharingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_oversized_text_is_rejected(self):
         with self.assertRaises(ShareError):
-            await self.shares.create_share("x" * 51)
+            await self.shares.create_share("x" * 101)
 
     async def test_invalid_token_is_rejected(self):
         result = await self.shares.get_by_token("invalid-token")

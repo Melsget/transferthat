@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f6f7fb">
+  <meta name="theme-color" content="#f7f8fb">
   <meta name="description" content="Move text between your devices with a temporary link or short code. No account required.">
   <title>TransferThat — Move text between devices</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=3">
+  <link rel="stylesheet" href="/static/css/style.css?v=4">
   <script src="/static/js/app.js" defer></script>
 </head>
 <body>
@@ -20,15 +20,10 @@
     </header>
 
     <main>
-      <section class="hero" aria-labelledby="page-title">
-        <p class="eyebrow">TEMPORARY TEXT TRANSFER</p>
-        <h1 id="page-title">Move text between your devices.</h1>
-        <p class="hero-copy">Create a link on one device. Open it on another. No account, app install, or complicated setup required.</p>
-        <div class="hero-details" aria-label="Service details">
-          <span>No account</span>
-          <span>Link or code</span>
-          <span>Automatically expires</span>
-        </div>
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">TEMPORARY TEXT SHARING</p>
+        <h1 id="page-title">Move text between devices.</h1>
+        <p class="intro-copy">Paste below. Get a link and a code.</p>
       </section>
 
       <section class="workspace" aria-label="Create or retrieve a text share">
@@ -36,9 +31,8 @@
           <div>
             <span class="section-label">01 <span aria-hidden="true">/</span> CREATE</span>
             <h2>Create a share</h2>
-            <p>Paste or write the text you want to pick up on another device.</p>
           </div>
-          <span class="temporary-tag"><span aria-hidden="true">◷</span> Temporary</span>
+          <span class="temporary-tag"><span aria-hidden="true">◷</span> Expires automatically</span>
         </div>
 
         <form id="create-form" class="compose-form">
@@ -62,7 +56,7 @@
             <span class="result-check" aria-hidden="true">✓</span>
             <div>
               <h3 id="share-result-title">Your share is ready</h3>
-              <p>Use the link or code to open this text on another device.</p>
+              <p>Open the link or enter the code on another device.</p>
             </div>
           </div>
           <div class="result-field">
@@ -82,17 +76,17 @@
           <p class="expiry-note"><span aria-hidden="true">◷</span><span id="share-expiry">Available temporarily.</span></p>
         </section>
 
-        <div class="section-divider"><span>OR OPEN AN EXISTING SHARE</span></div>
+        <div class="section-divider"><span>OR OPEN A SHARE</span></div>
 
         <section class="retrieve-section" aria-labelledby="retrieve-title">
           <div class="retrieve-copy">
             <span class="section-label">02 <span aria-hidden="true">/</span> RETRIEVE</span>
             <h2 id="retrieve-title">Have a code?</h2>
-            <p>Enter the numeric code you received to open the shared text.</p>
+            <p>Enter the code you received to open the text.</p>
           </div>
           <form id="retrieve-form" class="retrieve-form">
             <label class="visually-hidden" for="retrieve-code">Retrieval code</label>
-            <input id="retrieve-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" minlength="6" pattern="[0-9]{6,12}" placeholder="Enter your code" required>
+            <input id="retrieve-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" minlength="6" pattern="[0-9]{6,12}" placeholder="Enter numeric code" required>
             <button class="button button-dark" id="retrieve-button" type="submit">Open share <span aria-hidden="true">→</span></button>
           </form>
           <div id="retrieve-status" class="status-message" role="status" aria-live="polite" hidden></div>
@@ -109,11 +103,41 @@
           </section>
         </section>
       </section>
+
+      <section class="how-it-works" aria-labelledby="how-title">
+        <div class="how-heading">
+          <p class="eyebrow">HOW IT WORKS</p>
+          <h2 id="how-title">Three steps. That's it.</h2>
+        </div>
+        <div class="steps-grid">
+          <article class="how-step">
+            <span class="step-number">01</span>
+            <div>
+              <h3>Paste your text</h3>
+              <p>Write or paste anything you need to move.</p>
+            </div>
+          </article>
+          <article class="how-step">
+            <span class="step-number">02</span>
+            <div>
+              <h3>Create a share</h3>
+              <p>Get a temporary link and a short access code.</p>
+            </div>
+          </article>
+          <article class="how-step">
+            <span class="step-number">03</span>
+            <div>
+              <h3>Open it anywhere</h3>
+              <p>Use the link or enter the code on your other device.</p>
+            </div>
+          </article>
+        </div>
+      </section>
     </main>
 
     <footer class="footer">
-      <p class="footer-title">TransferThat</p>
-      <p>Shares expire automatically after <strong id="footer-expiry">1 hour</strong>. Anyone with your link or code can view the text until it expires. Avoid sharing sensitive information.</p>
+      <a class="footer-brand" href="/" aria-label="TransferThat home">TransferThat</a>
+      <p>Shares expire automatically after <strong id="footer-expiry">1 hour</strong>. Anyone with your link or code can view the text until then. Avoid sharing sensitive information.</p>
     </footer>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

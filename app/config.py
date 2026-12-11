@@ -1,0 +1,184 @@
+"""Application settings loaded from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+
+class ConfigurationError(ValueError):
+    """Raised when an environment setting is invalid."""
+
+
+def _read_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw_value = os.getenv(name, str(default)).strip()
+
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise ConfigurationError(f"{name} must be a whole number.") from exc
+
+    if not minimum <= value <= maximum:
+        raise ConfigurationError(
+            f"{name} must be between {minimum} and {maximum}."
+        )
+
+    return value
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Settings shared by the website, storage layer and Telegram bot."""
+
+    public_base_url: str
+    redis_rest_url: str
+    redis_rest_token: str
+    telegram_bot_token: str
+    telegram_webhook_secret: str
+    app_secret: str
+
+    code_length: int
+    share_ttl_seconds: int
+    max_text_length: int
+
+    web_create_limit: int
+    web_create_window: int
+
+    web_read_limit: int
+    web_read_window: int
+
+    web_code_read_limit: int
+    web_code_read_window: int
+
+    telegram_create_limit: int
+    telegram_create_window: int
+
+    telegram_read_limit: int
+    telegram_read_window: int
+
+    telegram_code_read_limit: int
+    telegram_code_read_window: int
+
+    @property
+    def redis_is_configured(self) -> bool:
+        return bool(self.redis_rest_url and self.redis_rest_token)
+
+    @property
+    def telegram_is_configured(self) -> bool:
+        return bool(
+            self.telegram_bot_token
+            and self.telegram_webhook_secret
+        )
+
+    @classmethod
+    def from_environment(cls) -> "Settings":
+        public_url = (
+            os.getenv("PUBLIC_BASE_URL")
+            or os.getenv("RENDER_EXTERNAL_URL")
+            or "http://127.0.0.1:8000"
+        ).strip().rstrip("/")
+
+        parsed_url = urlsplit(public_url)
+
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+            raise ConfigurationError(
+                "PUBLIC_BASE_URL must be an HTTP or HTTPS website origin."
+            )
+
+        if parsed_url.path or parsed_url.query or parsed_url.fragment:
+            raise ConfigurationError(
+                "PUBLIC_BASE_URL must not include a path, query or fragment."
+            )
+
+        if parsed_url.username or parsed_url.password:
+            raise ConfigurationError(
+                "PUBLIC_BASE_URL must not contain URL credentials."
+            )
+
+        app_secret = (
+            os.getenv("APP_SECRET", "").strip()
+            or "local-development-secret-change-me"
+        )
+
+        return cls(
+            public_base_url=public_url,
+
+            redis_rest_url=os.getenv(
+                "UPSTASH_REDIS_REST_URL", ""
+            ).strip().rstrip("/"),
+
+            redis_rest_token=os.getenv(
+                "UPSTASH_REDIS_REST_TOKEN", ""
+            ).strip(),
+
+            telegram_bot_token=os.getenv(
+                "TELEGRAM_BOT_TOKEN", ""
+            ).strip(),
+
+            telegram_webhook_secret=os.getenv(
+                "TELEGRAM_WEBHOOK_SECRET", ""
+            ).strip(),
+
+            app_secret=app_secret,
+
+            code_length=_read_int(
+                "CODE_LENGTH", 8, 6, 12
+            ),
+
+            share_ttl_seconds=_read_int(
+                "SHARE_TTL_SECONDS", 3600, 60, 604800
+            ),
+
+            max_text_length=_read_int(
+                "MAX_TEXT_LENGTH", 20000, 100, 100000
+            ),
+
+            web_create_limit=_read_int(
+                "WEB_CREATE_LIMIT", 20, 1, 1000
+            ),
+
+            web_create_window=_read_int(
+                "WEB_CREATE_WINDOW", 3600, 60, 86400
+            ),
+
+            web_read_limit=_read_int(
+                "WEB_READ_LIMIT", 40, 1, 1000
+            ),
+
+            web_read_window=_read_int(
+                "WEB_READ_WINDOW", 60, 10, 3600
+            ),
+
+            web_code_read_limit=_read_int(
+                "WEB_CODE_READ_LIMIT", 5, 1, 1000
+            ),
+
+            web_code_read_window=_read_int(
+                "WEB_CODE_READ_WINDOW", 60, 10, 3600
+            ),
+
+            telegram_create_limit=_read_int(
+                "TELEGRAM_CREATE_LIMIT", 20, 1, 1000
+            ),
+
+            telegram_create_window=_read_int(
+                "TELEGRAM_CREATE_WINDOW", 3600, 60, 86400
+            ),
+
+            telegram_read_limit=_read_int(
+                "TELEGRAM_READ_LIMIT", 40, 1, 1000
+            ),
+
+            telegram_read_window=_read_int(
+                "TELEGRAM_READ_WINDOW", 60, 10, 3600
+            ),
+
+            telegram_code_read_limit=_read_int(
+                "TELEGRAM_CODE_READ_LIMIT", 5, 1, 1000
+            ),
+
+            telegram_code_read_window=_read_int(
+                "TELEGRAM_CODE_READ_WINDOW", 60, 10, 3600
+            ),
+        )

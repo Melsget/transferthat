@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: transferthat
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: CODE_LENGTH
+        value: "8"
+      - key: SHARE_TTL_SECONDS
+        value: "3600"
+      - key: MAX_TEXT_LENGTH
+        value: "20000"
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: APP_SECRET
+        generateValue: true

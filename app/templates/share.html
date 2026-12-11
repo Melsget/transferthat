@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f4">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Shared text — TransferThat</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <script src="/static/js/share.js" defer></script>
+</head>
+<body>
+  <div class="site-shell share-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="TransferThat home">
+        <span class="brand-mark" aria-hidden="true">T.</span>
+        <span>TransferThat</span>
+      </a>
+      <span class="topbar-note">Temporary share</span>
+    </header>
+
+    <main class="share-main">
+      <div class="eyebrow"><span class="eyebrow-line"></span>Someone sent you something</div>
+      <h1 class="share-page-title">A message,<br><span>passed along.</span></h1>
+      <section id="share-loading" class="share-content-card" aria-live="polite">
+        <div class="loading-indicator"><span></span><span></span><span></span></div>
+        <p>Opening your share…</p>
+      </section>
+      <section id="share-view" class="share-content-card" hidden>
+        <div class="share-card-top">
+          <span class="section-index">SHARED TEXT</span>
+          <button class="button button-secondary" id="copy-share-text" type="button">Copy text</button>
+        </div>
+        <pre id="share-text-content" class="text-preview share-text-preview"></pre>
+        <div class="share-card-bottom">
+          <span class="expiry-note" id="share-page-expiry"></span>
+          <a class="back-link" href="/">Create your own <span aria-hidden="true">↗</span></a>
+        </div>
+      </section>
+      <section id="share-error" class="share-content-card error-card" hidden>
+        <span class="error-symbol" aria-hidden="true">×</span>
+        <h2 id="share-error-title">This share is no longer available.</h2>
+        <p id="share-error-copy">It may have expired, or the link may be incorrect.</p>
+        <a class="button button-dark" href="/">Back to TransferThat <span aria-hidden="true">→</span></a>
+      </section>
+    </main>
+
+    <footer class="footer"><p>TransferThat · Simple transfers, temporary by design.</p></footer>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

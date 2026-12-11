@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f4">
+  <meta name="description" content="Move plain text between your devices with a temporary link or short numeric code. No account required.">
+  <title>TransferThat — Move text between devices</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <script src="/static/js/app.js" defer></script>
+</head>
+<body>
+  <div class="site-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="TransferThat home">
+        <span class="brand-mark" aria-hidden="true">T.</span>
+        <span>TransferThat</span>
+      </a>
+      <span class="topbar-note"><span class="status-dot"></span>No account needed</span>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="page-title">
+        <div class="eyebrow"><span class="eyebrow-line"></span>A small bridge between your screens</div>
+        <h1 id="page-title">Move text.<br><span>Not apps.</span></h1>
+        <p class="hero-copy">Send a piece of text from one device and pick it up on another. A link or a short code is all you need.</p>
+      </section>
+
+      <section class="workspace" aria-label="Create or retrieve a text share">
+        <div class="workspace-heading">
+          <div>
+            <span class="section-index">01 / SEND</span>
+            <h2>Create a share</h2>
+          </div>
+          <span class="temporary-tag"><span aria-hidden="true">◷</span> Temporary by design</span>
+        </div>
+
+        <form id="create-form" class="compose-form">
+          <label class="visually-hidden" for="share-text">Text to share</label>
+          <textarea id="share-text" name="text" maxlength="20000" placeholder="Paste or write something here…" spellcheck="true" required></textarea>
+          <div class="compose-footer">
+            <span id="character-count" class="character-count">0 / 20,000</span>
+            <button class="button button-primary" id="create-button" type="submit">
+              <span>Create share</span><span class="button-arrow" aria-hidden="true">↗</span>
+            </button>
+          </div>
+        </form>
+
+        <div id="create-status" class="status-message" role="status" aria-live="polite" hidden></div>
+
+        <section id="share-result" class="result-panel" aria-labelledby="share-result-title" hidden>
+          <div class="result-heading">
+            <span class="result-check" aria-hidden="true">✓</span>
+            <div>
+              <h3 id="share-result-title">Your share is ready</h3>
+              <p>Open the link or enter the code on any device.</p>
+            </div>
+          </div>
+          <div class="result-field">
+            <div class="field-copy">
+              <span class="field-label">SHARE LINK</span>
+              <a id="share-link" class="share-link" href="#" target="_blank" rel="noopener noreferrer"></a>
+            </div>
+            <button class="icon-button" type="button" data-copy-target="share-link" aria-label="Copy share link" title="Copy link">Copy</button>
+          </div>
+          <div class="result-code-row">
+            <div>
+              <span class="field-label">RETRIEVAL CODE</span>
+              <strong id="share-code" class="share-code">00000000</strong>
+            </div>
+            <button class="button button-secondary" type="button" data-copy-target="share-code">Copy code</button>
+          </div>
+          <div class="expiry-note"><span aria-hidden="true">◷</span><span id="share-expiry">Available for 1 hour.</span></div>
+        </section>
+
+        <div class="section-divider"><span>OR PICK UP A SHARE</span></div>
+
+        <section class="retrieve-section" aria-labelledby="retrieve-title">
+          <div class="retrieve-copy">
+            <span class="section-index">02 / RECEIVE</span>
+            <h2 id="retrieve-title">Have a code?</h2>
+            <p>Enter the number someone shared with you.</p>
+          </div>
+          <form id="retrieve-form" class="retrieve-form">
+            <label class="visually-hidden" for="retrieve-code">Retrieval code</label>
+            <input id="retrieve-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" minlength="6" pattern="[0-9]{6,12}" placeholder="Enter numeric code" required>
+            <button class="button button-dark" id="retrieve-button" type="submit">Open share <span aria-hidden="true">→</span></button>
+          </form>
+          <div id="retrieve-status" class="status-message" role="status" aria-live="polite" hidden></div>
+          <section id="retrieved-result" class="retrieved-panel" aria-labelledby="retrieved-title" hidden>
+            <div class="retrieved-heading">
+              <div>
+                <span class="section-index">SHARED CONTENT</span>
+                <h3 id="retrieved-title">Here it is.</h3>
+              </div>
+              <button class="button button-secondary" id="copy-retrieved" type="button">Copy text</button>
+            </div>
+            <pre id="retrieved-text" class="text-preview"></pre>
+            <p id="retrieved-expiry" class="expiry-note"></p>
+          </section>
+        </section>
+      </section>
+
+      <section class="how-it-works" aria-label="How it works">
+        <div class="how-item"><span>01</span><p>Write or paste</p></div>
+        <div class="how-connector" aria-hidden="true"></div>
+        <div class="how-item"><span>02</span><p>Share a link or code</p></div>
+        <div class="how-connector" aria-hidden="true"></div>
+        <div class="how-item"><span>03</span><p>Open anywhere</p></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>Simple transfers. No permanent history.</p>
+      <p>Shares expire automatically after <strong id="footer-expiry">1 hour</strong>. Anyone with your link or code can view the text until then.</p>
+    </footer>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

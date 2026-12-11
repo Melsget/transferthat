@@ -1,0 +1,674 @@
+"""FastAPI application for the website and Telegram webhook."""
+
+from __future__ import annotations
+
+import logging
+import os
+import secrets
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+)
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.config import Settings
+from app.security import fingerprint
+from app.sharing import (
+    CODE_PATTERN,
+    ShareError,
+    ShareService,
+    TOKEN_PATTERN,
+)
+from app.storage import RedisStore, StorageError
+from app.telegram_bot import (
+    TelegramClient,
+    TelegramError,
+    TelegramHandler,
+)
+
+
+logging.basicConfig(level=logging.INFO)
+
+logger = logging.getLogger(__name__)
+
+APP_DIR = Path(__file__).resolve().parent
+
+
+class CreateShareBody(BaseModel):
+    text: str = Field(max_length=100000)
+
+
+class RetrieveShareBody(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    app_settings = settings or Settings.from_environment()
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        store = None
+        telegram = None
+
+        if (
+            app_settings.app_secret
+            == "local-development-secret-change-me"
+            and os.getenv("RENDER")
+        ):
+            logger.warning(
+                "APP_SECRET is using the development fallback; "
+                "set a private production value."
+            )
+
+        if app_settings.redis_is_configured:
+            store = RedisStore(
+                app_settings.redis_rest_url,
+                app_settings.redis_rest_token,
+            )
+
+            application.state.store = store
+
+            application.state.shares = ShareService(
+                store,
+                app_settings,
+            )
+
+            try:
+                if await store.ping():
+                    logger.info(
+                        "Connected to temporary share storage."
+                    )
+
+            except StorageError:
+                logger.exception(
+                    "Temporary storage connection check failed."
+                )
+
+        else:
+            application.state.store = None
+            application.state.shares = None
+
+            logger.warning(
+                "Redis is not configured. Website pages will load, "
+                "but sharing is disabled."
+            )
+
+        if app_settings.telegram_bot_token:
+            telegram = TelegramClient(
+                app_settings.telegram_bot_token
+            )
+
+            application.state.telegram = telegram
+
+            if store and app_settings.telegram_webhook_secret:
+                webhook_url = (
+                    f"{app_settings.public_base_url}"
+                    "/telegram/webhook"
+                )
+
+                try:
+                    await telegram.set_webhook(
+                        webhook_url,
+                        app_settings.telegram_webhook_secret,
+                    )
+
+                    logger.info(
+                        "Telegram webhook registered."
+                    )
+
+                except TelegramError:
+                    # A webhook problem should not take the website offline.
+                    logger.exception(
+                        "Telegram webhook registration failed."
+                    )
+
+        else:
+            application.state.telegram = None
+
+        yield
+
+        if telegram:
+            await telegram.close()
+
+        if store:
+            await store.close()
+
+    application = FastAPI(
+        title="TransferThat",
+        description=(
+            "Temporarily transfer plain text between devices "
+            "and Telegram."
+        ),
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+
+    application.state.settings = app_settings
+
+    application.mount(
+        "/static",
+        StaticFiles(directory=APP_DIR / "static"),
+        name="static",
+    )
+
+    @application.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+
+        response.headers.setdefault(
+            "X-Content-Type-Options",
+            "nosniff",
+        )
+
+        response.headers.setdefault(
+            "X-Frame-Options",
+            "DENY",
+        )
+
+        response.headers.setdefault(
+            "Referrer-Policy",
+            "no-referrer",
+        )
+
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=()",
+        )
+
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self'; "
+            "img-src 'self' data:; "
+            "connect-src 'self'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
+            "frame-ancestors 'none'",
+        )
+
+        if (
+            request.url.path.startswith("/static/")
+            and response.status_code == 200
+        ):
+            response.headers.setdefault(
+                "Cache-Control",
+                "public, max-age=3600",
+            )
+
+        else:
+            response.headers.setdefault(
+                "Cache-Control",
+                "no-store",
+            )
+
+        return response
+
+    def get_storage(request: Request) -> RedisStore:
+        store = getattr(
+            request.app.state,
+            "store",
+            None,
+        )
+
+        if store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Temporary storage is not configured yet.",
+            )
+
+        return store
+
+    def get_share_service(request: Request) -> ShareService:
+        service = getattr(
+            request.app.state,
+            "shares",
+            None,
+        )
+
+        if service is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Temporary storage is not configured yet.",
+            )
+
+        return service
+
+    def get_request_fingerprint(request: Request) -> str:
+        client_host = (
+            request.client.host
+            if request.client
+            else "unknown"
+        )
+
+        return fingerprint(
+            f"web:{client_host}",
+            app_settings.app_secret,
+        )
+
+    async def enforce_limit(
+        store: RedisStore,
+        key: str,
+        maximum: int,
+        window_seconds: int,
+    ) -> None:
+        try:
+            allowed = await store.allow_request(
+                key,
+                window_seconds,
+                maximum,
+            )
+
+        except StorageError as exc:
+            logger.exception(
+                "Rate-limit storage request failed."
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail="The service is temporarily unavailable.",
+            ) from exc
+
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests. Please wait and try again.",
+                headers={
+                    "Retry-After": str(window_seconds)
+                },
+            )
+
+    @application.get(
+        "/",
+        include_in_schema=False,
+    )
+    async def homepage() -> FileResponse:
+        return FileResponse(
+            APP_DIR / "templates" / "index.html"
+        )
+
+    @application.get(
+        "/s/{token}",
+        include_in_schema=False,
+    )
+    async def share_page(token: str) -> FileResponse:
+        if not TOKEN_PATTERN.fullmatch(token):
+            raise HTTPException(
+                status_code=404,
+                detail="Share not found.",
+            )
+
+        return FileResponse(
+            APP_DIR / "templates" / "share.html"
+        )
+
+    @application.get(
+        "/robots.txt",
+        include_in_schema=False,
+    )
+    async def robots() -> PlainTextResponse:
+        return PlainTextResponse(
+            "User-agent: *\n"
+            "Disallow: /s/\n"
+            "Disallow: /api/\n"
+            "Disallow: /telegram/\n"
+        )
+
+    @application.get("/api/config")
+    async def public_config() -> dict[str, Any]:
+        return {
+            "code_length": app_settings.code_length,
+            "minimum_code_length": 6,
+            "maximum_code_length": 12,
+            "max_text_length": app_settings.max_text_length,
+            "share_ttl_seconds": app_settings.share_ttl_seconds,
+        }
+
+    @application.post("/api/shares")
+    async def create_share(
+        body: CreateShareBody,
+        request: Request,
+    ) -> JSONResponse:
+        if not body.text.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Enter some text first.",
+            )
+
+        if len(body.text) > app_settings.max_text_length:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    "Text is too long. The limit is "
+                    f"{app_settings.max_text_length:,} characters."
+                ),
+            )
+
+        store = get_storage(request)
+        service = get_share_service(request)
+
+        client_key = get_request_fingerprint(request)
+
+        await enforce_limit(
+            store,
+            f"tt:{{limits}}:web:create:{client_key}",
+            app_settings.web_create_limit,
+            app_settings.web_create_window,
+        )
+
+        try:
+            share = await service.create_share(
+                body.text
+            )
+
+        except ShareError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=str(exc),
+            ) from exc
+
+        except StorageError as exc:
+            logger.exception(
+                "Share creation failed because storage was unavailable."
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail="Sharing is temporarily unavailable.",
+            ) from exc
+
+        share_url = (
+            f"{app_settings.public_base_url}"
+            f"/s/{share['token']}"
+        )
+
+        return JSONResponse(
+            {
+                "share_url": share_url,
+                "code": share["code"],
+                "expires_at": share["expires_at"],
+                "expires_in_seconds": app_settings.share_ttl_seconds,
+            },
+            headers={
+                "Cache-Control": "no-store"
+            },
+        )
+
+    @application.post("/api/retrieve")
+    async def retrieve_by_code(
+        body: RetrieveShareBody,
+        request: Request,
+    ) -> dict[str, Any]:
+        code = body.code.strip()
+
+        if not CODE_PATTERN.fullmatch(code):
+            raise HTTPException(
+                status_code=400,
+                detail="Enter a numeric code between 6 and 12 digits.",
+            )
+
+        store = get_storage(request)
+        service = get_share_service(request)
+
+        client_key = get_request_fingerprint(request)
+
+        await enforce_limit(
+            store,
+            f"tt:{{limits}}:web:code:{client_key}",
+            app_settings.web_code_read_limit,
+            app_settings.web_code_read_window,
+        )
+
+        try:
+            share = await service.get_by_code(code)
+
+        except StorageError as exc:
+            logger.exception(
+                "Code retrieval failed because storage was unavailable."
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail="Retrieval is temporarily unavailable.",
+            ) from exc
+
+        if share is None:
+            raise HTTPException(
+                status_code=404,
+                detail="No active share was found for that code.",
+            )
+
+        return _public_share_data(share)
+
+    @application.get("/api/shares/{token}")
+    async def retrieve_by_token(
+        token: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        if not TOKEN_PATTERN.fullmatch(token):
+            raise HTTPException(
+                status_code=404,
+                detail="Share not found or expired.",
+            )
+
+        store = get_storage(request)
+        service = get_share_service(request)
+
+        client_key = get_request_fingerprint(request)
+
+        await enforce_limit(
+            store,
+            f"tt:{{limits}}:web:read:{client_key}",
+            app_settings.web_read_limit,
+            app_settings.web_read_window,
+        )
+
+        try:
+            share = await service.get_by_token(token)
+
+        except StorageError as exc:
+            logger.exception(
+                "Link retrieval failed because storage was unavailable."
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail="Retrieval is temporarily unavailable.",
+            ) from exc
+
+        if share is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Share not found or expired.",
+            )
+
+        return _public_share_data(share)
+
+    @application.post("/telegram/webhook")
+    async def telegram_webhook(
+        request: Request,
+        secret_header: str | None = Header(
+            default=None,
+            alias="X-Telegram-Bot-Api-Secret-Token",
+        ),
+    ) -> dict[str, Any]:
+        telegram = getattr(
+            request.app.state,
+            "telegram",
+            None,
+        )
+
+        store = getattr(
+            request.app.state,
+            "store",
+            None,
+        )
+
+        shares = getattr(
+            request.app.state,
+            "shares",
+            None,
+        )
+
+        if telegram is None or store is None or shares is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Telegram integration is not ready.",
+            )
+
+        if not app_settings.telegram_webhook_secret:
+            raise HTTPException(
+                status_code=503,
+                detail="Telegram webhook secret is not configured.",
+            )
+
+        if not secret_header or not secrets.compare_digest(
+            secret_header,
+            app_settings.telegram_webhook_secret,
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Invalid webhook secret.",
+            )
+
+        try:
+            update = await request.json()
+
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid JSON update.",
+            ) from exc
+
+        if not isinstance(update, dict):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid update format.",
+            )
+
+        update_id = update.get("update_id")
+
+        if not isinstance(update_id, int):
+            raise HTTPException(
+                status_code=400,
+                detail="Update ID is missing.",
+            )
+
+        try:
+            claimed = await store.claim_update(
+                update_id
+            )
+
+            if not claimed:
+                return {
+                    "ok": True,
+                    "duplicate": True,
+                }
+
+            handler = TelegramHandler(
+                app_settings,
+                store,
+                shares,
+                telegram,
+            )
+
+            await handler.handle_update(update)
+
+            await store.complete_update(
+                update_id
+            )
+
+        except (StorageError, TelegramError):
+            await store.release_update(
+                update_id
+            )
+
+            logger.exception(
+                "Telegram webhook processing failed."
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail="Telegram update could not be processed.",
+            )
+
+        except Exception:
+            await store.release_update(
+                update_id
+            )
+
+            logger.exception(
+                "Unexpected Telegram webhook error."
+            )
+
+            raise HTTPException(
+                status_code=500,
+                detail="Telegram update could not be processed.",
+            )
+
+        return {"ok": True}
+
+    @application.get(
+        "/health",
+        include_in_schema=False,
+    )
+    async def health(request: Request) -> JSONResponse:
+        store = getattr(
+            request.app.state,
+            "store",
+            None,
+        )
+
+        if store is None:
+            return JSONResponse(
+                {"status": "storage_not_configured"},
+                status_code=503,
+            )
+
+        try:
+            if not await store.ping():
+                return JSONResponse(
+                    {"status": "storage_unavailable"},
+                    status_code=503,
+                )
+
+        except StorageError:
+            return JSONResponse(
+                {"status": "storage_unavailable"},
+                status_code=503,
+            )
+
+        return JSONResponse(
+            {"status": "ok"}
+        )
+
+    return application
+
+
+def _public_share_data(
+    share: dict[str, Any],
+) -> dict[str, Any]:
+    import time
+
+    return {
+        "text": share["text"],
+        "created_at": share["created_at"],
+        "expires_at": share["expires_at"],
+        "expires_in_seconds": max(
+            0,
+            int(share["expires_at"] - time.time()),
+        ),
+    }
+
+
+app = create_app()

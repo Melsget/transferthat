@@ -156,6 +156,14 @@ class TelegramClient:
             },
         )
 
+    async def get_webhook_info(self) -> dict[str, Any]:
+        result = await self.call("getWebhookInfo", {})
+        return result if isinstance(result, dict) else {}
+
+    async def get_me(self) -> dict[str, Any]:
+        result = await self.call("getMe", {})
+        return result if isinstance(result, dict) else {}
+
     async def close(self) -> None:
         await self._client.aclose()
 

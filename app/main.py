@@ -107,10 +107,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             application.state.telegram = telegram
 
-            webhook_url = (
-                f"{app_settings.public_base_url}"
-                "/telegram/webhook"
-            )
+            # Match MelsgetBot's working webhook layout: Telegram POSTs
+            # to the service root while normal browser GETs still serve the site.
+            webhook_url = app_settings.public_base_url
 
             try:
                 await telegram.set_webhook(
@@ -118,8 +117,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     app_settings.telegram_webhook_secret,
                 )
 
+                webhook_info = await telegram.get_webhook_info()
+                bot_info = await telegram.get_me()
+
                 logger.info(
-                    "Telegram webhook registered."
+                    "Telegram webhook registered: url=%s allowed_updates=%s "
+                    "pending=%s last_error=%s",
+                    webhook_info.get("url"),
+                    webhook_info.get("allowed_updates"),
+                    webhook_info.get("pending_update_count"),
+                    webhook_info.get("last_error_message"),
+                )
+                logger.info(
+                    "Telegram bot group access: can_join_groups=%s "
+                    "can_read_all_group_messages=%s",
+                    bot_info.get("can_join_groups"),
+                    bot_info.get("can_read_all_group_messages"),
                 )
 
             except TelegramError:
@@ -506,6 +519,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return _public_share_data(share)
 
+    @application.post("/")
     @application.post("/telegram/webhook")
     async def telegram_webhook(
         request: Request,
@@ -575,6 +589,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if isinstance(message, dict):
             chat = message.get("chat") or {}
             if chat.get("type") in {"group", "supergroup", "channel"}:
+                logger.debug(
+                    "Received and ignored Telegram %s activity.",
+                    chat.get("type"),
+                )
                 return {
                     "ok": True,
                     "ignored": True,

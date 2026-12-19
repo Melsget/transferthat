@@ -568,6 +568,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Invalid update format.",
             )
 
+        # Acknowledge group traffic immediately. Group messages are only
+        # delivered when the bot's Telegram privacy mode allows them, and
+        # they must never enter the private text-transfer workflow.
+        message = update.get("message")
+        if isinstance(message, dict):
+            chat = message.get("chat") or {}
+            if chat.get("type") in {"group", "supergroup", "channel"}:
+                return {
+                    "ok": True,
+                    "ignored": True,
+                }
+
         update_id = update.get("update_id")
 
         if not isinstance(update_id, int):

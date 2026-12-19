@@ -183,10 +183,6 @@ class TelegramHandler:
             return
 
         if chat.get("type") != "private":
-            await self.telegram.send_message(
-                chat_id,
-                "Please use this bot in a private chat to keep your transfers private.",
-            )
             return
 
         message_text = message.get("text") or message.get("caption")

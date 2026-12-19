@@ -65,16 +65,11 @@ a { color: inherit; }
 }
 
 .brand-mark {
+  display: block;
   width: 29px;
   height: 29px;
-  display: grid;
-  place-items: center;
+  flex: 0 0 auto;
   border-radius: 8px;
-  background: var(--ink);
-  color: #fff;
-  font-size: 16px;
-  font-weight: 750;
-  letter-spacing: -0.06em;
 }
 
 .topbar-note {
@@ -730,7 +725,6 @@ a { color: inherit; }
     --success: #8cdbb2;
     --shadow: 0 10px 34px rgba(0, 0, 0, 0.18);
   }
-  .brand-mark { background: #e3e9f6; color: #172033; }
   .button-dark { color: #182235; }
   .share-main .eyebrow { display: flex; align-items: center; gap: 9px; }
   .share-main .eyebrow-line { width: 22px; height: 1px; background: var(--muted); }
@@ -756,7 +750,7 @@ a { color: inherit; }
   .site-shell { width: min(100% - 30px, 520px); }
   .topbar { min-height: 61px; }
   .brand { gap: 8px; font-size: 13px; }
-  .brand-mark { width: 27px; height: 27px; border-radius: 7px; font-size: 15px; }
+  .brand-mark { width: 27px; height: 27px; border-radius: 7px; }
   .topbar-note { gap: 6px; font-size: 10px; }
   .intro { padding: 20px 0 13px; }
   .intro h1 { max-width: 440px; margin-top: 7px; font-size: clamp(26px, 7.2vw, 34px); }

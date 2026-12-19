@@ -100,37 +100,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "but sharing is disabled."
             )
 
-        if app_settings.telegram_bot_token:
+        if app_settings.telegram_is_configured and store:
             telegram = TelegramClient(
                 app_settings.telegram_bot_token
             )
 
             application.state.telegram = telegram
 
-            if store and app_settings.telegram_webhook_secret:
-                webhook_url = (
-                    f"{app_settings.public_base_url}"
-                    "/telegram/webhook"
+            webhook_url = (
+                f"{app_settings.public_base_url}"
+                "/telegram/webhook"
+            )
+
+            try:
+                await telegram.set_webhook(
+                    webhook_url,
+                    app_settings.telegram_webhook_secret,
                 )
 
-                try:
-                    await telegram.set_webhook(
-                        webhook_url,
-                        app_settings.telegram_webhook_secret,
-                    )
+                logger.info(
+                    "Telegram webhook registered."
+                )
 
-                    logger.info(
-                        "Telegram webhook registered."
-                    )
-
-                except TelegramError:
-                    # A webhook problem should not take the website offline.
-                    logger.exception(
-                        "Telegram webhook registration failed."
-                    )
+            except TelegramError:
+                # A webhook problem should not take the website offline.
+                logger.exception(
+                    "Telegram webhook registration failed."
+                )
 
         else:
             application.state.telegram = None
+
+            if (
+                app_settings.telegram_bot_token
+                and not app_settings.telegram_webhook_secret
+            ):
+                logger.warning(
+                    "Telegram webhook is disabled because "
+                    "TELEGRAM_WEBHOOK_SECRET is not configured."
+                )
+            elif app_settings.telegram_is_configured and not store:
+                logger.warning(
+                    "Telegram webhook is disabled because Redis is not configured."
+                )
 
         yield
 

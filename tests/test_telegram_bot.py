@@ -178,6 +178,15 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
             [text],
         )
 
+    async def test_group_messages_are_ignored_silently(self):
+        update = self.make_update("scheduled keep-alive message")
+        update["message"]["chat"]["type"] = "supergroup"
+
+        await self.handler.handle_update(update)
+
+        self.assertEqual(self.telegram.events, [])
+        self.assertEqual(self.shares.created_texts, [])
+
     async def test_standalone_code_retrieves_share(self):
         await self.handler.handle_update(
             self.make_update(CODE)

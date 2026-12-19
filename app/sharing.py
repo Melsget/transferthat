@@ -41,25 +41,47 @@ class ShareService:
                 f"{self.settings.max_text_length:,} characters."
             )
 
-        now = int(time.time())
+        return await self._create_record({"text": text})
 
+    async def create_file_share(
+        self,
+        object_key: str,
+        filename: str,
+        file_size: int,
+    ) -> dict[str, Any]:
+        if (
+            not object_key.startswith("files/")
+            or not filename
+            or not isinstance(file_size, int)
+            or file_size <= 0
+        ):
+            raise ShareError("The file details are invalid.")
+
+        return await self._create_record({
+            "type": "file",
+            "object_key": object_key,
+            "filename": filename,
+            "file_size": file_size,
+        })
+
+    async def _create_record(
+        self,
+        content: dict[str, Any],
+    ) -> dict[str, Any]:
+        now = int(time.time())
         expires_at = now + self.settings.share_ttl_seconds
 
         for _ in range(12):
             token = secrets.token_urlsafe(9)
-
-            number = secrets.randbelow(
-                10 ** self.settings.code_length
-            )
-
+            number = secrets.randbelow(10 ** self.settings.code_length)
             code = f"{number:0{self.settings.code_length}d}"
 
             record = {
                 "token": token,
                 "code": code,
-                "text": text,
                 "created_at": now,
                 "expires_at": expires_at,
+                **content,
             }
 
             encoded = json.dumps(

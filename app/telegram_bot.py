@@ -349,7 +349,6 @@ class TelegramHandler:
             await self.file_storage.upload_object(
                 object_key,
                 content,
-                filename,
             )
             uploaded = True
 

@@ -81,8 +81,8 @@ Important settings:
 | `SUPABASE_SECRET_KEY` | — | Server-side Supabase secret key |
 | `SUPABASE_STORAGE_BUCKET` | `transferthat-files` | Private Storage bucket |
 | `MAX_FILE_SIZE_MB` | `20` | Maximum file size (1–20 MB) |
-| `FILE_UPLOAD_DAILY_LIMIT` | `10` | Global file shares per rolling 24 hours |
-| `FILE_DOWNLOAD_MONTHLY_LIMIT` | `200` | Global signed download links per rolling 30 days |
+| `FILE_UPLOAD_DAILY_LIMIT` | `10` | Global file shares per 24-hour rate-limit window |
+| `FILE_DOWNLOAD_MONTHLY_LIMIT` | `200` | Global signed download links per 30-day rate-limit window |
 | `UPSTASH_REDIS_REST_URL` | — | Redis REST endpoint |
 | `UPSTASH_REDIS_REST_TOKEN` | — | Redis access token |
 | `TELEGRAM_BOT_TOKEN` | — | Telegram bot token |
@@ -97,7 +97,7 @@ Create a **private** Supabase Storage bucket named `transferthat-files` (or set 
 
 The website and Telegram bot share the same 20 MB file limit. Opening the original TransferThat share link redirects directly to a short-lived Supabase signed URL with the filename set as a download. File bytes do not pass through Render during download.
 
-Supabase Free currently includes 1 GB of file storage and 10 GB total egress (5 GB cached plus 5 GB uncached), with a maximum upload-size setting of 50 MB. TransferThat uses conservative defaults of 10 file shares per rolling day and 200 signed download links per rolling 30 days to reduce the risk of exhausting the free allowance. The download-link counter limits URL generation, not repeated downloads from a signed URL before it expires, so monitor your Supabase usage dashboard.
+Supabase Free currently includes 1 GB of file storage and 10 GB total egress (5 GB cached plus 5 GB uncached), with a maximum upload-size setting of 50 MB. TransferThat uses conservative defaults of 10 file shares per 24-hour rate-limit window and 200 signed download links per 30-day rate-limit window to reduce the risk of exhausting the free allowance. The download-link counter limits URL generation, not repeated downloads from a signed URL before it expires, so monitor your Supabase usage dashboard.
 
 Redis keeps a small expiry queue for uploaded files. Expired objects are deleted from Supabase on the next relevant application request; this is lazy cleanup, not a background worker. The normal share lifetime remains one hour, and file storage is cleaned as the service is used.
 

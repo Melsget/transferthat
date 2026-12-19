@@ -2,6 +2,7 @@
 
 import asyncio
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx

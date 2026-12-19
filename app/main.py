@@ -46,7 +46,7 @@ class CreateShareBody(BaseModel):
 
 
 class RetrieveShareBody(BaseModel):
-    code: str = Field(min_length=6, max_length=12)
+    code: str = Field(min_length=4, max_length=12)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -340,7 +340,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def public_config() -> dict[str, Any]:
         return {
             "code_length": app_settings.code_length,
-            "minimum_code_length": 6,
+            "minimum_code_length": 4,
             "maximum_code_length": 12,
             "max_text_length": app_settings.max_text_length,
             "share_ttl_seconds": app_settings.share_ttl_seconds,
@@ -426,7 +426,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not CODE_PATTERN.fullmatch(code):
             raise HTTPException(
                 status_code=400,
-                detail="Enter a numeric code between 6 and 12 digits.",
+                detail="Enter a numeric code between 4 and 12 digits.",
             )
 
         store = get_storage(request)

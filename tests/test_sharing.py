@@ -43,7 +43,7 @@ def make_settings(**overrides):
     values = {
         "PUBLIC_BASE_URL": "https://transferthat.example",
         "APP_SECRET": "test-secret",
-        "CODE_LENGTH": "8",
+        "CODE_LENGTH": "4",
         "SHARE_TTL_SECONDS": "3600",
         "MAX_TEXT_LENGTH": "100",
     }
@@ -67,11 +67,11 @@ class SharingTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(
-            re.fullmatch(r"[A-Za-z0-9_-]{32}", share["token"])
+            re.fullmatch(r"[A-Za-z0-9_-]{12}", share["token"])
         )
 
         self.assertTrue(
-            re.fullmatch(r"\d{8}", share["code"])
+            re.fullmatch(r"\d{4}", share["code"])
         )
 
         self.assertEqual(
@@ -90,6 +90,17 @@ class SharingTests(unittest.IsolatedAsyncioTestCase):
             share["expires_at"] - share["created_at"],
             3600,
         )
+
+    async def test_legacy_32_character_tokens_remain_retrievable(self):
+        legacy_token = "A" * 32
+        self.store.shares[legacy_token] = {
+            "token": legacy_token,
+            "text": "Legacy share",
+        }
+
+        retrieved = await self.shares.get_by_token(legacy_token)
+
+        self.assertEqual(retrieved["text"], "Legacy share")
 
     async def test_custom_code_length_is_respected(self):
         settings = make_settings(CODE_LENGTH="6")
@@ -155,6 +166,16 @@ class SharingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SecurityHelperTests(unittest.TestCase):
+
+    def test_short_share_link_is_recognized(self):
+        token = "A" * 12
+
+        result = extract_share_token(
+            f"https://transferthat.example/s/{token}",
+            "https://transferthat.example",
+        )
+
+        self.assertEqual(result, token)
 
     def test_own_share_link_is_recognized(self):
         token = "A" * 32

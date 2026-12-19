@@ -12,8 +12,8 @@ from app.config import Settings
 from app.storage import RedisStore
 
 
-CODE_PATTERN = re.compile(r"^[0-9]{6,12}$")
-TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32}$")
+CODE_PATTERN = re.compile(r"^[0-9]{4,12}$")
+TOKEN_PATTERN = re.compile(r"^(?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{32})$")
 
 
 class ShareError(RuntimeError):
@@ -46,7 +46,7 @@ class ShareService:
         expires_at = now + self.settings.share_ttl_seconds
 
         for _ in range(12):
-            token = secrets.token_urlsafe(24)
+            token = secrets.token_urlsafe(9)
 
             number = secrets.randbelow(
                 10 ** self.settings.code_length

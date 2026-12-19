@@ -10,7 +10,7 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.8
       - key: CODE_LENGTH
-        value: "8"
+        value: "4"
       - key: SHARE_TTL_SECONDS
         value: "3600"
       - key: MAX_TEXT_LENGTH

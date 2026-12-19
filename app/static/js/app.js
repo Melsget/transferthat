@@ -158,8 +158,8 @@ retrieveForm.addEventListener("submit", async (event) => {
   retrievedResult.hidden = true;
 
   const code = retrieveCode.value.trim();
-  if (!/^\d{6,12}$/.test(code)) {
-    showStatus(retrieveStatus, "Enter a numeric code between 6 and 12 digits.");
+  if (!/^\d{4,12}$/.test(code)) {
+    showStatus(retrieveStatus, "Enter a numeric code between 4 and 12 digits.");
     retrieveCode.focus();
     return;
   }

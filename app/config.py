@@ -123,7 +123,7 @@ class Settings:
             app_secret=app_secret,
 
             code_length=_read_int(
-                "CODE_LENGTH", 8, 6, 12
+                "CODE_LENGTH", 4, 4, 12
             ),
 
             share_ttl_seconds=_read_int(

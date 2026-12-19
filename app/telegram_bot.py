@@ -69,15 +69,21 @@ class TelegramClient:
         self,
         chat_id: int,
         text: str,
+        reply_markup: dict[str, Any] | None = None,
     ) -> None:
+        payload = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+
         await self.call(
             "sendMessage",
-            {
-                "chat_id": chat_id,
-                "text": text,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True,
-            },
+            payload,
         )
 
     async def delete_message(
@@ -291,6 +297,16 @@ class TelegramHandler:
         await self.telegram.send_message(
             chat_id,
             response_text,
+            reply_markup={
+                "inline_keyboard": [[
+                    {
+                        "text": "Copy code",
+                        "copy_text": {
+                            "text": share["code"],
+                        },
+                    }
+                ]],
+            },
         )
 
     async def _delete_incoming_message(
@@ -420,9 +436,24 @@ class TelegramHandler:
                 f"<i>Expires in {expiry_label}.</i>"
             )
 
+            reply_markup = None
+
+            if 1 <= len(original_text) <= 256:
+                reply_markup = {
+                    "inline_keyboard": [[
+                        {
+                            "text": "Copy text",
+                            "copy_text": {
+                                "text": original_text,
+                            },
+                        }
+                    ]],
+                }
+
             await self.telegram.send_message(
                 chat_id,
                 response,
+                reply_markup=reply_markup,
             )
             return
 

@@ -10,8 +10,8 @@ Create a share on the website or by sending text to the Telegram bot, then retri
 
 - No user accounts or registration.
 - One sharing service and one Redis database.
-- Long, random sharing links.
-- Configurable numeric retrieval codes.
+- Short, random sharing links.
+- Four-digit numeric retrieval codes by default (configurable from 4 to 12 digits).
 - One-hour automatic expiration by default.
 - Unlimited retrieval until expiration.
 - Automatic Telegram message recognition.
@@ -44,7 +44,7 @@ External URLs are treated as ordinary content.
 
 The bot works through private chats. Users do not need commands or custom buttons for normal transfers.
 
-Short retrieved text is returned as a formatted Telegram message. Longer text is delivered as a `.txt` document.
+Short retrieved text is returned as a formatted Telegram message with a native Copy text button when it is 256 characters or fewer. Longer text is delivered as a `.txt` document.
 
 Forwarded text and text captions are supported. Media files themselves are not transferred in this first release.
 
@@ -68,7 +68,7 @@ Important settings:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CODE_LENGTH` | `8` | Newly generated code length, 6–12 digits |
+| `CODE_LENGTH` | `4` | Newly generated code length, 4–12 digits |
 | `SHARE_TTL_SECONDS` | `3600` | Share lifetime |
 | `MAX_TEXT_LENGTH` | `20000` | Maximum text length |
 | `UPSTASH_REDIS_REST_URL` | — | Redis REST endpoint |
@@ -77,7 +77,7 @@ Important settings:
 | `TELEGRAM_WEBHOOK_SECRET` | — | Webhook verification secret |
 | `APP_SECRET` | — | Application secret |
 
-Changing `CODE_LENGTH` affects newly created codes. Existing codes remain retrievable as long as they are between 6 and 12 digits.
+Changing `CODE_LENGTH` affects newly created codes. Existing 6–12 digit codes remain retrievable.
 
 The default expiration is one hour. Retrieval does not restart the timer.
 
@@ -189,7 +189,7 @@ python -m unittest discover -s tests -v
 
 ## Privacy and security
 
-- Share tokens are cryptographically random.
+- Share tokens are cryptographically random; new links use compact 12-character tokens, while existing 32-character links remain valid.
 - Numeric codes are randomly generated, not sequential.
 - Both identifiers point to the same record.
 - Both identifiers expire together.

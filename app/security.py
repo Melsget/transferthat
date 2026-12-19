@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from app.sharing import TOKEN_PATTERN
 
 
-CODE_INPUT_PATTERN = re.compile(r"^[0-9]{6,12}$")
+CODE_INPUT_PATTERN = re.compile(r"^[0-9]{4,12}$")
 
 
 def fingerprint(value: str, secret: str) -> str:
@@ -53,7 +53,7 @@ def extract_share_token(
         return None
 
     match = re.fullmatch(
-        r"/s/([A-Za-z0-9_-]{32})/?",
+        r"/s/((?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{32}))/?",
         parsed.path,
     )
 

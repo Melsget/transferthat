@@ -11,7 +11,7 @@ from app.telegram_bot import TelegramError, TelegramHandler
 
 
 TOKEN = "A" * 32
-CODE = "58319427"
+CODE = "5831"
 
 
 def make_settings():
@@ -20,7 +20,7 @@ def make_settings():
         "APP_SECRET": "test-secret",
         "TELEGRAM_BOT_TOKEN": "test-token",
         "TELEGRAM_WEBHOOK_SECRET": "test-webhook-secret",
-        "CODE_LENGTH": "8",
+        "CODE_LENGTH": "4",
         "SHARE_TTL_SECONDS": "3600",
         "MAX_TEXT_LENGTH": "20000",
     }
@@ -91,9 +91,9 @@ class FakeTelegram:
         if self.delete_fails:
             raise TelegramError("Simulated deletion failure")
 
-    async def send_message(self, chat_id, text):
+    async def send_message(self, chat_id, text, reply_markup=None):
         self.events.append(
-            ("message", chat_id, text)
+            ("message", chat_id, text, reply_markup)
         )
 
     async def send_document(
@@ -156,6 +156,17 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.telegram.events[-1][2],
         )
 
+    async def test_created_share_includes_copy_code_button(self):
+        await self.handler.handle_update(
+            self.make_update("Copy button test")
+        )
+
+        reply_markup = self.telegram.events[-1][3]
+        button = reply_markup["inline_keyboard"][0][0]
+
+        self.assertEqual(button["text"], "Copy code")
+        self.assertEqual(button["copy_text"]["text"], CODE)
+
     async def test_external_url_creates_share(self):
         await self.handler.handle_update(
             self.make_update("https://google.com")
@@ -201,6 +212,28 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
             "Original shared text.",
             self.telegram.events[-1][2],
         )
+
+    async def test_short_retrieved_text_includes_copy_button(self):
+        await self.handler.handle_update(
+            self.make_update(CODE)
+        )
+
+        button = self.telegram.events[-1][3]["inline_keyboard"][0][0]
+
+        self.assertEqual(button["text"], "Copy text")
+        self.assertEqual(
+            button["copy_text"]["text"],
+            "Original shared text.",
+        )
+
+    async def test_retrieved_text_over_256_characters_has_no_copy_button(self):
+        self.shares.by_code[CODE]["text"] = "x" * 257
+
+        await self.handler.handle_update(
+            self.make_update(CODE)
+        )
+
+        self.assertIsNone(self.telegram.events[-1][3])
 
     async def test_code_message_is_deleted_before_response(self):
         await self.handler.handle_update(

@@ -120,7 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 file_storage = SupabaseFileStorage(
                     app_settings.supabase_url,
-                    app_settings.supabase_service_role_key,
+                    app_settings.supabase_secret_key,
                     app_settings.supabase_storage_bucket,
                 )
                 application.state.file_storage = file_storage

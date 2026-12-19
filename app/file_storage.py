@@ -36,16 +36,20 @@ class SupabaseFileStorage:
     def __init__(
         self,
         project_url: str,
-        service_role_key: str,
+        supabase_api_key: str,
         bucket: str,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.bucket = bucket
         self._storage_url = f"{project_url.rstrip('/')}/storage/v1"
         self._headers = {
-            "apikey": service_role_key,
-            "Authorization": f"Bearer {service_role_key}",
+            "apikey": supabase_api_key,
         }
+
+        # Legacy service_role values are JWTs and can also be sent as Bearer.
+        # New sb_secret_ keys are not JWTs and must only be sent as apikey.
+        if not supabase_api_key.startswith("sb_secret_"):
+            self._headers["Authorization"] = f"Bearer {supabase_api_key}"
         self._client = client or httpx.AsyncClient(
             headers=self._headers,
             timeout=httpx.Timeout(45.0, connect=10.0),

@@ -78,7 +78,7 @@ Important settings:
 | `SHARE_TTL_SECONDS` | `3600` | Share lifetime |
 | `MAX_TEXT_LENGTH` | `20000` | Maximum text length |
 | `SUPABASE_URL` | — | Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | — | Server-side Supabase service-role key |
+| `SUPABASE_SECRET_KEY` | — | Server-side Supabase secret key |
 | `SUPABASE_STORAGE_BUCKET` | `transferthat-files` | Private Storage bucket |
 | `MAX_FILE_SIZE_MB` | `20` | Maximum file size (1–20 MB) |
 | `FILE_UPLOAD_DAILY_LIMIT` | `10` | Global file shares per rolling 24 hours |
@@ -93,7 +93,7 @@ Changing `CODE_LENGTH` affects newly created codes. Existing 6–12 digit codes 
 
 ### Enable file sharing
 
-Create a **private** Supabase Storage bucket named `transferthat-files` (or set `SUPABASE_STORAGE_BUCKET` to your bucket name). Keep the bucket private and set its file-size limit to 20 MB. In Render, add the project URL and the project's **service_role** key to `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The service-role key must stay on the server; never put it in browser JavaScript or commit it to GitHub. The application uses it only from Render to upload, sign and delete files, so no public bucket or client-side Storage policy is needed.
+Create a **private** Supabase Storage bucket named `transferthat-files` (or set `SUPABASE_STORAGE_BUCKET` to your bucket name). Keep the bucket private and set its file-size limit to 20 MB. In the Supabase Dashboard, open **Settings → API Keys → Publishable and secret API keys** and copy the project's **secret key** (it starts with `sb_secret_`). In Render, add the project URL to `SUPABASE_URL` and the secret key to `SUPABASE_SECRET_KEY`. The secret key must stay on the server; never put it in browser JavaScript or commit it to GitHub. The application uses it only from Render to upload, sign and delete files, so no public bucket or client-side Storage policy is needed. The older `service_role` key is also accepted as a fallback through `SUPABASE_SERVICE_ROLE_KEY`, but new setups should use `SUPABASE_SECRET_KEY`.
 
 The website and Telegram bot share the same 20 MB file limit. Opening the original TransferThat share link redirects directly to a short-lived Supabase signed URL with the filename set as a download. File bytes do not pass through Render during download.
 

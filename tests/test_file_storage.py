@@ -13,6 +13,44 @@ from app.file_storage import (
 )
 
 
+
+class SupabaseSettingsTests(unittest.TestCase):
+
+    def test_new_secret_key_enables_private_file_storage(self):
+        from app.config import Settings
+
+        values = {
+            "PUBLIC_BASE_URL": "https://transferthat.example",
+            "SUPABASE_URL": "https://project.example",
+            "SUPABASE_SECRET_KEY": "sb_secret_test",
+            "SUPABASE_STORAGE_BUCKET": "transferthat-files",
+        }
+
+        with patch.dict("os.environ", values, clear=True):
+            settings = Settings.from_environment()
+
+        self.assertTrue(settings.file_storage_is_configured)
+        self.assertEqual(settings.supabase_secret_key, "sb_secret_test")
+
+    def test_legacy_service_role_key_remains_supported(self):
+        from app.config import Settings
+
+        values = {
+            "PUBLIC_BASE_URL": "https://transferthat.example",
+            "SUPABASE_URL": "https://project.example",
+            "SUPABASE_SERVICE_ROLE_KEY": "legacy-service-role-jwt",
+            "SUPABASE_STORAGE_BUCKET": "transferthat-files",
+        }
+
+        with patch.dict("os.environ", values, clear=True):
+            settings = Settings.from_environment()
+
+        self.assertTrue(settings.file_storage_is_configured)
+        self.assertEqual(
+            settings.supabase_secret_key,
+            "legacy-service-role-jwt",
+        )
+
 class SupabaseFileStorageTests(unittest.TestCase):
 
     def test_filename_removes_paths_and_control_characters(self):
@@ -114,6 +152,41 @@ class SupabaseFileStorageTests(unittest.TestCase):
         self.assertEqual(
             delete.read(),
             b'{"prefixes":["files/random-object"]}',
+        )
+
+    def test_new_supabase_secret_key_is_not_sent_as_bearer_jwt(self):
+        requests = []
+
+        def handle_request(request):
+            requests.append(request)
+            return httpx.Response(200, json={"message": "ok"})
+
+        async def run():
+            client = httpx.AsyncClient(
+                transport=httpx.MockTransport(handle_request)
+            )
+            storage = SupabaseFileStorage(
+                "https://project.example",
+                "sb_secret_test-key",
+                "transferthat-files",
+                client=client,
+            )
+            await storage.upload_object(
+                "files/secret-key-object",
+                b"file bytes",
+            )
+            await storage.close()
+
+        asyncio.run(run())
+
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(
+            requests[0].headers["apikey"],
+            "sb_secret_test-key",
+        )
+        self.assertNotIn(
+            "authorization",
+            requests[0].headers,
         )
 
     def test_signed_url_expiry_is_clamped(self):

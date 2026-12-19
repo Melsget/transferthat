@@ -43,7 +43,7 @@ class Settings:
     max_text_length: int
 
     supabase_url: str
-    supabase_service_role_key: str
+    supabase_secret_key: str
     supabase_storage_bucket: str
     max_file_size_bytes: int
     file_upload_daily_limit: int
@@ -75,7 +75,7 @@ class Settings:
     def file_storage_is_configured(self) -> bool:
         return bool(
             self.supabase_url
-            and self.supabase_service_role_key
+            and self.supabase_secret_key
             and self.supabase_storage_bucket
         )
 
@@ -150,9 +150,10 @@ class Settings:
             ),
 
             supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
-            supabase_service_role_key=os.getenv(
-                "SUPABASE_SERVICE_ROLE_KEY", ""
-            ).strip(),
+            supabase_secret_key=(
+                os.getenv("SUPABASE_SECRET_KEY", "").strip()
+                or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+            ),
             supabase_storage_bucket=(
                 os.getenv("SUPABASE_STORAGE_BUCKET", "transferthat-files").strip()
             ),

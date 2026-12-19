@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8fb">
-  <meta name="description" content="Move text between your devices with a temporary link or short code. No account required.">
+  <meta name="description" content="Move text and files between your devices with a temporary link or short code. No account required.">
   <link rel="icon" type="image/svg+xml" href="/static/transferthat-mark.svg">
-  <title>TransferThat — Move text between devices</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=5">
-  <script src="/static/js/app.js" defer></script>
+  <title>TransferThat — Move text and files between devices</title>
+  <link rel="stylesheet" href="/static/css/style.css?v=6">
+  <script src="/static/js/app.js?v=2" defer></script>
 </head>
 <body>
   <div class="site-shell">
@@ -22,12 +22,12 @@
 
     <main>
       <section class="intro" aria-labelledby="page-title">
-        <p class="eyebrow">TEMPORARY TEXT SHARING</p>
-        <h1 id="page-title">Move text between devices.</h1>
-        <p class="intro-copy">Paste below. Get a link and a code.</p>
+        <p class="eyebrow">TEMPORARY SHARING</p>
+        <h1 id="page-title">Move text and files between devices.</h1>
+        <p class="intro-copy">Paste text or attach a file. Get a link and a code.</p>
       </section>
 
-      <section class="workspace" aria-label="Create or retrieve a text share">
+      <section class="workspace" aria-label="Create or retrieve a text or file share">
         <div class="workspace-heading">
           <div>
             <span class="section-label">01 <span aria-hidden="true">/</span> CREATE</span>
@@ -38,10 +38,29 @@
 
         <form id="create-form" class="compose-form">
           <div class="compose-label-row">
-            <label for="share-text">YOUR TEXT</label>
-            <span>Plain text</span>
+            <label id="compose-content-label" for="share-text">YOUR TEXT</label>
+            <div class="compose-tools">
+              <span id="compose-content-type">Plain text</span>
+              <button class="attach-file-button" id="attach-file-button" type="button" hidden>
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true">
+                  <path d="M8.5 12.5 14.8 6.2a3.2 3.2 0 0 1 4.5 4.5l-8.1 8.1a5 5 0 0 1-7.1-7.1l8.1-8.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>Attach file</span>
+              </button>
+              <input id="file-input" type="file" hidden>
+            </div>
           </div>
           <textarea id="share-text" name="text" maxlength="20000" placeholder="Paste or type your text here…" spellcheck="true" required></textarea>
+          <div id="file-selection" class="file-selection" hidden>
+            <div class="file-selection-info">
+              <span class="file-selection-icon" aria-hidden="true">↥</span>
+              <span class="file-selection-copy">
+                <strong id="file-name"></strong>
+                <span id="file-meta"></span>
+              </span>
+            </div>
+            <button class="file-remove-button" id="remove-file-button" type="button">Remove</button>
+          </div>
           <div class="compose-footer">
             <span id="character-count" class="character-count">0 / 20,000</span>
             <button class="button button-primary" id="create-button" type="submit">
@@ -83,7 +102,7 @@
           <div class="retrieve-copy">
             <span class="section-label">02 <span aria-hidden="true">/</span> RETRIEVE</span>
             <h2 id="retrieve-title">Have a code?</h2>
-            <p>Enter the code you received to open the text.</p>
+            <p>Enter the code you received to open the share.</p>
           </div>
           <form id="retrieve-form" class="retrieve-form">
             <label class="visually-hidden" for="retrieve-code">Retrieval code</label>
@@ -114,8 +133,8 @@
           <article class="how-step">
             <span class="step-number">01</span>
             <div>
-              <h3>Paste your text</h3>
-              <p>Write or paste anything you need to move.</p>
+              <h3>Add your content</h3>
+              <p>Paste text or attach a file.</p>
             </div>
           </article>
           <article class="how-step">
@@ -138,7 +157,7 @@
 
     <footer class="footer">
       <a class="footer-brand" href="/" aria-label="TransferThat home">TransferThat</a>
-      <p>Shares expire automatically after <strong id="footer-expiry">1 hour</strong>. Anyone with your link or code can view the text until then. Avoid sharing sensitive information.</p>
+      <p>Shares expire automatically after <strong id="footer-expiry">1 hour</strong>. Anyone with your link or code can access the content until then. Avoid sharing sensitive information.</p>
     </footer>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

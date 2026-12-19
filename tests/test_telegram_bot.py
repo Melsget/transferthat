@@ -31,8 +31,23 @@ def make_settings():
 
 class FakeStore:
 
+    def __init__(self):
+        self.file_expiries = []
+
     async def allow_request(self, key, window_seconds, maximum):
         return True
+
+    async def get_expired_file_objects(self, now, limit=25):
+        return []
+
+    async def track_file_expiry(self, object_key, expires_at):
+        self.file_expiries.append((object_key, expires_at))
+
+    async def remove_file_expiry(self, object_key):
+        self.file_expiries = [
+            item for item in self.file_expiries
+            if item[0] != object_key
+        ]
 
 
 class FakeShares:
@@ -76,12 +91,44 @@ class FakeShares:
     async def get_by_token(self, token):
         return self.by_token.get(token)
 
+    async def create_file_share(self, object_key, filename, file_size):
+        record = {
+            "type": "file",
+            "token": TOKEN,
+            "code": CODE,
+            "object_key": object_key,
+            "filename": filename,
+            "file_size": file_size,
+            "created_at": int(time.time()),
+            "expires_at": int(time.time()) + 3600,
+        }
+        self.by_code[CODE] = record
+        self.by_token[TOKEN] = record
+        return record
+
+
+class FakeFileStorage:
+
+    def __init__(self):
+        self.objects = {}
+
+    async def upload_object(self, object_key, content):
+        self.objects[object_key] = content
+
+    async def delete_object(self, object_key):
+        self.objects.pop(object_key, None)
+
 
 class FakeTelegram:
 
     def __init__(self, delete_fails=False):
         self.events = []
         self.delete_fails = delete_fails
+        self.downloads = []
+
+    async def download_file(self, file_id, maximum_size):
+        self.downloads.append((file_id, maximum_size))
+        return b"sample file bytes"
 
     async def delete_message(self, chat_id, message_id):
         self.events.append(
@@ -115,12 +162,14 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.store = FakeStore()
         self.shares = FakeShares()
         self.telegram = FakeTelegram()
+        self.file_storage = FakeFileStorage()
 
         self.handler = TelegramHandler(
             self.settings,
             self.store,
             self.shares,
             self.telegram,
+            self.file_storage,
         )
 
     def make_update(self, text, message_id=10):
@@ -135,6 +184,41 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "text": text,
             },
         }
+
+    async def test_document_upload_creates_file_share(self):
+        update = self.make_update(None)
+        update["message"]["document"] = {
+            "file_id": "telegram-file-id",
+            "file_name": "report.pdf",
+            "file_size": 17,
+        }
+
+        await self.handler.handle_update(update)
+
+        self.assertEqual(
+            self.telegram.downloads,
+            [("telegram-file-id", self.settings.max_file_size_bytes)],
+        )
+        self.assertEqual(len(self.file_storage.objects), 1)
+        self.assertEqual(len(self.store.file_expiries), 1)
+        stored_record = self.shares.by_code[CODE]
+        self.assertEqual(stored_record["type"], "file")
+        self.assertEqual(stored_record["filename"], "report.pdf")
+        self.assertEqual(stored_record["file_size"], len(b"sample file bytes"))
+        self.assertIn("File share created", self.telegram.events[-1][2])
+
+    async def test_oversized_telegram_document_is_rejected_before_download(self):
+        update = self.make_update(None)
+        update["message"]["document"] = {
+            "file_id": "large-file-id",
+            "file_name": "large.zip",
+            "file_size": self.settings.max_file_size_bytes + 1,
+        }
+
+        await self.handler.handle_update(update)
+
+        self.assertEqual(self.telegram.downloads, [])
+        self.assertIn("file limit", self.telegram.events[-1][2].lower())
 
     async def test_normal_text_creates_share(self):
         await self.handler.handle_update(
@@ -279,6 +363,35 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(
             "Original shared text.",
             self.telegram.events[-1][2],
+        )
+
+    async def test_file_share_retrieval_returns_download_link(self):
+        file_share = {
+            "type": "file",
+            "token": TOKEN,
+            "code": CODE,
+            "filename": "report.pdf",
+            "file_size": 2048,
+            "created_at": int(time.time()),
+            "expires_at": int(time.time()) + 1800,
+        }
+        self.shares.by_code[CODE] = file_share
+        self.shares.by_token[TOKEN] = file_share
+
+        await self.handler.handle_update(
+            self.make_update(CODE)
+        )
+
+        self.assertEqual(
+            [event[0] for event in self.telegram.events],
+            ["delete", "message"],
+        )
+        self.assertIn("report.pdf", self.telegram.events[-1][2])
+        button = self.telegram.events[-1][3]["inline_keyboard"][0][0]
+        self.assertEqual(button["text"], "Download file")
+        self.assertEqual(
+            button["url"],
+            f"{self.settings.public_base_url}/s/{TOKEN}",
         )
 
     async def test_missing_share_returns_unavailable_message(self):

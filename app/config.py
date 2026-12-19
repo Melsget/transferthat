@@ -42,6 +42,13 @@ class Settings:
     share_ttl_seconds: int
     max_text_length: int
 
+    supabase_url: str
+    supabase_service_role_key: str
+    supabase_storage_bucket: str
+    max_file_size_bytes: int
+    file_upload_daily_limit: int
+    file_download_monthly_limit: int
+
     web_create_limit: int
     web_create_window: int
 
@@ -63,6 +70,14 @@ class Settings:
     @property
     def redis_is_configured(self) -> bool:
         return bool(self.redis_rest_url and self.redis_rest_token)
+
+    @property
+    def file_storage_is_configured(self) -> bool:
+        return bool(
+            self.supabase_url
+            and self.supabase_service_role_key
+            and self.supabase_storage_bucket
+        )
 
     @property
     def telegram_is_configured(self) -> bool:
@@ -132,6 +147,23 @@ class Settings:
 
             max_text_length=_read_int(
                 "MAX_TEXT_LENGTH", 20000, 100, 100000
+            ),
+
+            supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
+            supabase_service_role_key=os.getenv(
+                "SUPABASE_SERVICE_ROLE_KEY", ""
+            ).strip(),
+            supabase_storage_bucket=(
+                os.getenv("SUPABASE_STORAGE_BUCKET", "transferthat-files").strip()
+            ),
+            max_file_size_bytes=(
+                _read_int("MAX_FILE_SIZE_MB", 20, 1, 20) * 1024 * 1024
+            ),
+            file_upload_daily_limit=_read_int(
+                "FILE_UPLOAD_DAILY_LIMIT", 10, 1, 25
+            ),
+            file_download_monthly_limit=_read_int(
+                "FILE_DOWNLOAD_MONTHLY_LIMIT", 200, 1, 250
             ),
 
             web_create_limit=_read_int(

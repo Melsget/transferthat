@@ -1,0 +1,218 @@
+"""Tests for private Supabase Storage uploads, signed downloads and cleanup."""
+
+import asyncio
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+
+from app.file_storage import (
+    SupabaseFileStorage,
+    cleanup_expired_files,
+    sanitize_filename,
+)
+
+
+class SupabaseFileStorageTests(unittest.TestCase):
+
+    def test_filename_removes_paths_and_control_characters(self):
+        self.assertEqual(
+            sanitize_filename("../../folder\\report.pdf"),
+            "report.pdf",
+        )
+        self.assertEqual(
+            sanitize_filename(" bad\r\nname.txt "),
+            "badname.txt",
+        )
+        self.assertEqual(
+            sanitize_filename("..."),
+            "shared-file",
+        )
+
+    def test_upload_signed_download_and_delete_use_private_bucket(self):
+        requests = []
+
+        def handle_request(request):
+            requests.append(request)
+
+            if "/object/sign/" in request.url.path:
+                return httpx.Response(
+                    200,
+                    json={
+                        "signedURL": (
+                            "/object/sign/transferthat-files/files/opaque"
+                            "?token=signed-token"
+                        )
+                    },
+                )
+
+            return httpx.Response(200, json={"message": "ok"})
+
+        async def run():
+            client = httpx.AsyncClient(
+                transport=httpx.MockTransport(handle_request)
+            )
+            storage = SupabaseFileStorage(
+                "https://project.example",
+                "service-role-test-key",
+                "transferthat-files",
+                client=client,
+            )
+
+            await storage.upload_object(
+                "files/random-object",
+                b"file bytes",
+            )
+            signed_url = await storage.create_download_url(
+                "files/random-object",
+                "report final.pdf",
+                expires_in=300,
+            )
+            await storage.delete_object("files/random-object")
+            await storage.close()
+
+            return signed_url
+
+        signed_url = asyncio.run(run())
+
+        self.assertEqual(len(requests), 3)
+
+        upload = requests[0]
+        self.assertEqual(upload.method, "POST")
+        self.assertEqual(
+            upload.url.path,
+            "/storage/v1/object/transferthat-files/files/random-object",
+        )
+        self.assertEqual(upload.content, b"file bytes")
+        self.assertEqual(
+            upload.headers["authorization"],
+            "Bearer service-role-test-key",
+        )
+        self.assertEqual(
+            upload.headers["apikey"],
+            "service-role-test-key",
+        )
+
+        signed_request = requests[1]
+        self.assertEqual(signed_request.method, "POST")
+        self.assertEqual(
+            signed_request.url.path,
+            "/storage/v1/object/sign/transferthat-files/files/random-object",
+        )
+        self.assertEqual(signed_request.read(), b'{"expiresIn":300}')
+
+        query = parse_qs(urlsplit(signed_url).query)
+        self.assertEqual(query["token"], ["signed-token"])
+        self.assertEqual(query["download"], ["report final.pdf"])
+
+        delete = requests[2]
+        self.assertEqual(delete.method, "DELETE")
+        self.assertEqual(
+            delete.url.path,
+            "/storage/v1/object/transferthat-files",
+        )
+        self.assertEqual(
+            delete.read(),
+            b'{"prefixes":["files/random-object"]}',
+        )
+
+    def test_signed_url_expiry_is_clamped(self):
+        requests = []
+
+        def handle_request(request):
+            requests.append(request)
+            return httpx.Response(
+                200,
+                json={"signedURL": "/object/sign/bucket/files/key?token=x"},
+            )
+
+        async def run():
+            client = httpx.AsyncClient(
+                transport=httpx.MockTransport(handle_request)
+            )
+            storage = SupabaseFileStorage(
+                "https://project.example",
+                "service-role-test-key",
+                "bucket",
+                client=client,
+            )
+            await storage.create_download_url(
+                "files/key",
+                "name.txt",
+                expires_in=999999,
+            )
+            await storage.close()
+
+        asyncio.run(run())
+        self.assertEqual(
+            requests[0].read(),
+            b'{"expiresIn":604800}',
+        )
+
+
+class FakeStore:
+
+    def __init__(self):
+        self.expired = ["files/old-object"]
+        self.removed = []
+
+    async def get_expired_file_objects(self, now, limit=25):
+        return self.expired[:limit]
+
+    async def remove_file_expiry(self, object_key):
+        self.removed.append(object_key)
+
+
+class FakeFileStorage:
+
+    def __init__(self):
+        self.deleted = []
+
+    async def delete_object(self, object_key):
+        self.deleted.append(object_key)
+
+
+class ExpiredFileCleanupTests(unittest.IsolatedAsyncioTestCase):
+
+    async def test_expired_objects_are_deleted_and_removed_from_queue(self):
+        store = FakeStore()
+        storage = FakeFileStorage()
+
+        deleted = await cleanup_expired_files(store, storage)
+
+        self.assertEqual(deleted, 1)
+        self.assertEqual(storage.deleted, ["files/old-object"])
+        self.assertEqual(store.removed, ["files/old-object"])
+
+
+
+
+class ApplicationRouteTests(unittest.TestCase):
+
+    def test_file_upload_and_code_retrieval_routes_are_distinct(self):
+        from unittest.mock import patch
+
+        from app.config import Settings
+        from app.main import create_app
+
+        values = {
+            "PUBLIC_BASE_URL": "https://transferthat.example",
+            "APP_SECRET": "test-secret",
+        }
+
+        with patch.dict("os.environ", values, clear=True):
+            application = create_app(Settings.from_environment())
+
+        registered = {
+            (route.path, method)
+            for route in application.routes
+            for method in getattr(route, "methods", set())
+        }
+
+        self.assertIn(("/api/files", "POST"), registered)
+        self.assertIn(("/api/retrieve", "POST"), registered)
+        self.assertIn(("/s/{token}", "GET"), registered)
+
+
+if __name__ == "__main__":
+    unittest.main()

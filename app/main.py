@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.config import Settings
+from app.file_storage import (
+    FileStorageError,
+    SupabaseFileStorage,
+    cleanup_expired_files,
+    sanitize_filename,
+)
 from app.security import fingerprint
 from app.sharing import (
     CODE_PATTERN,
@@ -56,6 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI):
         store = None
         telegram = None
+        file_storage = None
 
         if (
             app_settings.app_secret
@@ -98,6 +106,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.warning(
                 "Redis is not configured. Website pages will load, "
                 "but sharing is disabled."
+            )
+
+        if app_settings.file_storage_is_configured:
+            try:
+                file_storage = SupabaseFileStorage(
+                    app_settings.supabase_url,
+                    app_settings.supabase_service_role_key,
+                    app_settings.supabase_storage_bucket,
+                )
+                application.state.file_storage = file_storage
+                logger.info(
+                    "Supabase file storage is configured (bucket=%s).",
+                    app_settings.supabase_storage_bucket,
+                )
+
+                if store:
+                    await cleanup_expired_files(store, file_storage)
+
+            except Exception:
+                application.state.file_storage = None
+                logger.exception(
+                    "Supabase Storage could not be initialized; file sharing is disabled."
+                )
+        else:
+            application.state.file_storage = None
+            logger.info(
+                "File sharing is disabled until Supabase Storage is configured."
             )
 
         if app_settings.telegram_is_configured and store:
@@ -165,10 +200,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if store:
             await store.close()
 
+        if file_storage:
+            await file_storage.close()
+
     application = FastAPI(
         title="TransferThat",
         description=(
-            "Temporarily transfer plain text between devices "
+            "Temporarily transfer text and files between devices "
             "and Telegram."
         ),
         version="1.0.0",
@@ -188,7 +226,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def add_security_headers(request: Request, call_next):
-        response = await call_next(request)
+        response = None
+
+        if request.url.path == "/api/files":
+            content_length = request.headers.get("content-length")
+
+            if content_length:
+                try:
+                    request_size = int(content_length)
+                except ValueError:
+                    response = JSONResponse(
+                        {"detail": "Invalid request size."},
+                        status_code=400,
+                    )
+
+                maximum_request_size = (
+                    app_settings.max_file_size_bytes + 1024 * 1024
+                )
+
+                if (
+                    response is None
+                    and request_size > maximum_request_size
+                ):
+                    response = JSONResponse(
+                        {
+                            "detail": (
+                                "The file is too large. The maximum file size is "
+                                f"{app_settings.max_file_size_bytes // (1024 * 1024)} MB."
+                            )
+                        },
+                        status_code=413,
+                    )
+
+        if response is None:
+            response = await call_next(request)
 
         response.headers.setdefault(
             "X-Content-Type-Options",
@@ -317,7 +388,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/",
         include_in_schema=False,
     )
-    async def homepage() -> FileResponse:
+    async def homepage(request: Request) -> FileResponse:
+        store = getattr(request.app.state, "store", None)
+        file_storage = getattr(request.app.state, "file_storage", None)
+
+        if store is not None and file_storage is not None:
+            await cleanup_expired_files(store, file_storage)
+
         return FileResponse(
             APP_DIR / "templates" / "index.html"
         )
@@ -326,12 +403,81 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/s/{token}",
         include_in_schema=False,
     )
-    async def share_page(token: str) -> FileResponse:
+    async def share_page(
+        token: str,
+        request: Request,
+    ):
         if not TOKEN_PATTERN.fullmatch(token):
             raise HTTPException(
                 status_code=404,
                 detail="Share not found.",
             )
+
+        service = getattr(request.app.state, "shares", None)
+        store = getattr(request.app.state, "store", None)
+        file_storage = getattr(request.app.state, "file_storage", None)
+
+        if store is not None and file_storage is not None:
+            await cleanup_expired_files(store, file_storage)
+
+        if service is not None:
+            try:
+                share = await service.get_by_token(token)
+            except StorageError as exc:
+                logger.exception("Share lookup failed.")
+                raise HTTPException(
+                    status_code=503,
+                    detail="The share could not be opened right now.",
+                ) from exc
+
+            if share and share.get("type") == "file":
+                if file_storage is None or store is None:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="File downloads are temporarily unavailable.",
+                    )
+
+                client_key = get_request_fingerprint(request)
+
+                await enforce_limit(
+                    store,
+                    f"tt:{{limits}}:web:file-download:{client_key}",
+                    app_settings.web_read_limit,
+                    app_settings.web_read_window,
+                )
+
+                await enforce_limit(
+                    store,
+                    "tt:{limits}:file-downloads:monthly",
+                    app_settings.file_download_monthly_limit,
+                    30 * 86400,
+                )
+
+                remaining = max(
+                    1,
+                    int(share.get("expires_at", time.time()) - time.time()),
+                )
+
+                try:
+                    download_url = await file_storage.create_download_url(
+                        share["object_key"],
+                        share["filename"],
+                        expires_in=min(300, remaining),
+                    )
+                except FileStorageError as exc:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="The file download could not be prepared.",
+                    ) from exc
+
+                return RedirectResponse(
+                    download_url,
+                    status_code=302,
+                    headers={
+                        "Cache-Control": "no-store",
+                        "Referrer-Policy": "no-referrer",
+                    },
+                )
 
         return FileResponse(
             APP_DIR / "templates" / "share.html"
@@ -357,6 +503,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "maximum_code_length": 12,
             "max_text_length": app_settings.max_text_length,
             "share_ttl_seconds": app_settings.share_ttl_seconds,
+            "file_sharing_enabled": (
+                app_settings.file_storage_is_configured
+                and app_settings.redis_is_configured
+            ),
+            "max_file_size_bytes": app_settings.max_file_size_bytes,
         }
 
     @application.post("/api/shares")
@@ -429,6 +580,163 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
+    @application.post("/api/files")
+    async def create_file_share(
+        request: Request,
+        file: UploadFile = File(...),
+    ) -> JSONResponse:
+        file_storage = getattr(
+            request.app.state,
+            "file_storage",
+            None,
+        )
+
+        if file_storage is None:
+            raise HTTPException(
+                status_code=503,
+                detail="File sharing is not configured yet.",
+            )
+
+        store = get_storage(request)
+        service = get_share_service(request)
+        await cleanup_expired_files(store, file_storage)
+
+        client_key = get_request_fingerprint(request)
+
+        await enforce_limit(
+            store,
+            f"tt:{{limits}}:web:file-create:{client_key}",
+            5,
+            app_settings.web_create_window,
+        )
+        await enforce_limit(
+            store,
+            "tt:{limits}:file-uploads:daily",
+            app_settings.file_upload_daily_limit,
+            86400,
+        )
+
+        filename = sanitize_filename(file.filename)
+
+        if (
+            file.size is not None
+            and file.size > app_settings.max_file_size_bytes
+        ):
+            await file.close()
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    "The file is too large. The maximum size is "
+                    f"{app_settings.max_file_size_bytes // (1024 * 1024)} MB."
+                ),
+            )
+
+        try:
+            content = await file.read(
+                app_settings.max_file_size_bytes + 1
+            )
+        finally:
+            await file.close()
+
+        if not content:
+            raise HTTPException(
+                status_code=400,
+                detail="Choose a file before creating a share.",
+            )
+
+        if len(content) > app_settings.max_file_size_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    "The file is too large. The maximum size is "
+                    f"{app_settings.max_file_size_bytes // (1024 * 1024)} MB."
+                ),
+            )
+
+        object_key = f"files/{secrets.token_urlsafe(24)}"
+        uploaded = False
+        expiry_tracked = False
+
+        try:
+            await file_storage.upload_object(
+                object_key,
+                content,
+            )
+            uploaded = True
+
+            await store.track_file_expiry(
+                object_key,
+                int(time.time()) + app_settings.share_ttl_seconds + 10,
+            )
+            expiry_tracked = True
+
+            share = await service.create_file_share(
+                object_key=object_key,
+                filename=filename,
+                file_size=len(content),
+            )
+
+        except (FileStorageError, ShareError, StorageError) as exc:
+            if uploaded:
+                if not expiry_tracked:
+                    try:
+                        await store.track_file_expiry(
+                            object_key,
+                            int(time.time()) + app_settings.share_ttl_seconds + 10,
+                        )
+                        expiry_tracked = True
+                    except StorageError:
+                        logger.exception(
+                            "Could not queue an uploaded file for expiry cleanup."
+                        )
+
+                try:
+                    await file_storage.delete_object(object_key)
+                except FileStorageError:
+                    logger.exception(
+                        "Uploaded file cleanup failed; its expiry entry is retained."
+                    )
+                else:
+                    if expiry_tracked:
+                        try:
+                            await store.remove_file_expiry(object_key)
+                        except StorageError:
+                            logger.exception(
+                                "Deleted file expiry entry could not be removed."
+                            )
+
+            if isinstance(exc, ShareError):
+                raise HTTPException(
+                    status_code=400,
+                    detail=str(exc),
+                ) from exc
+
+            logger.exception("File share creation failed.")
+            raise HTTPException(
+                status_code=503,
+                detail="The file share could not be created. Please try again.",
+            ) from exc
+
+        share_url = (
+            f"{app_settings.public_base_url}/s/{share['token']}"
+        )
+
+        return JSONResponse(
+            {
+                "type": "file",
+                "share_url": share_url,
+                "code": share["code"],
+                "filename": filename,
+                "file_size": len(content),
+                "expires_at": share["expires_at"],
+                "expires_in_seconds": app_settings.share_ttl_seconds,
+            },
+            headers={
+                "Cache-Control": "no-store"
+            },
+        )
+
+
     @application.post("/api/retrieve")
     async def retrieve_by_code(
         body: RetrieveShareBody,
@@ -473,6 +781,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="No active share was found for that code.",
             )
 
+        if share.get("type") == "file":
+            return {
+                "type": "file",
+                "share_url": (
+                    f"{app_settings.public_base_url}/s/{share['token']}"
+                ),
+                "filename": share["filename"],
+                "file_size": share["file_size"],
+            }
+
         return _public_share_data(share)
 
     @application.get("/api/shares/{token}")
@@ -515,6 +833,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=404,
                 detail="Share not found or expired.",
+            )
+
+        if share.get("type") == "file":
+            raise HTTPException(
+                status_code=404,
+                detail="This share contains a file. Open its share link to download it.",
             )
 
         return _public_share_data(share)
@@ -622,6 +946,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 store,
                 shares,
                 telegram,
+                getattr(request.app.state, "file_storage", None),
             )
 
             await handler.handle_update(update)

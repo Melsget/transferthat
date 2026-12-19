@@ -15,6 +15,18 @@ services:
         value: "3600"
       - key: MAX_TEXT_LENGTH
         value: "20000"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: transferthat-files
+      - key: MAX_FILE_SIZE_MB
+        value: "20"
+      - key: FILE_UPLOAD_DAILY_LIMIT
+        value: "10"
+      - key: FILE_DOWNLOAD_MONTHLY_LIMIT
+        value: "200"
       - key: UPSTASH_REDIS_REST_URL
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN

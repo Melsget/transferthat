@@ -38,6 +38,9 @@ return count
 """
 
 
+_FILE_EXPIRY_KEY = "tt:{file-expiry}:index"
+
+
 class RedisStore:
     """Redis storage using Upstash's HTTPS REST interface."""
 
@@ -146,6 +149,42 @@ class RedisStore:
         )
 
         return int(count or 0) <= maximum
+
+    async def track_file_expiry(
+        self,
+        object_key: str,
+        expires_at: int,
+    ) -> None:
+        await self.execute(
+            "ZADD",
+            _FILE_EXPIRY_KEY,
+            int(expires_at),
+            object_key,
+        )
+
+    async def get_expired_file_objects(
+        self,
+        now: int,
+        limit: int = 25,
+    ) -> list[str]:
+        result = await self.execute(
+            "ZRANGEBYSCORE",
+            _FILE_EXPIRY_KEY,
+            "-inf",
+            int(now),
+            "LIMIT",
+            0,
+            max(1, min(int(limit), 100)),
+        )
+
+        return [str(item) for item in (result or [])]
+
+    async def remove_file_expiry(self, object_key: str) -> None:
+        await self.execute(
+            "ZREM",
+            _FILE_EXPIRY_KEY,
+            object_key,
+        )
 
     async def claim_update(self, update_id: int) -> bool:
         result = await self.execute(

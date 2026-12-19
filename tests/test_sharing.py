@@ -113,6 +113,30 @@ class SharingTests(unittest.IsolatedAsyncioTestCase):
             re.fullmatch(r"\d{6}", share["code"])
         )
 
+    async def test_create_file_share_stores_object_metadata(self):
+        share = await self.shares.create_file_share(
+            object_key="files/random-object-key",
+            filename="notes.pdf",
+            file_size=2048,
+        )
+
+        self.assertEqual(share["type"], "file")
+        self.assertEqual(share["object_key"], "files/random-object-key")
+        self.assertEqual(share["filename"], "notes.pdf")
+        self.assertEqual(share["file_size"], 2048)
+        self.assertEqual(
+            await self.shares.get_by_token(share["token"]),
+            share,
+        )
+
+    async def test_invalid_file_share_metadata_is_rejected(self):
+        with self.assertRaises(ShareError):
+            await self.shares.create_file_share(
+                object_key="../outside/file",
+                filename="file.pdf",
+                file_size=10,
+            )
+
     async def test_share_can_be_retrieved_by_token(self):
         created = await self.shares.create_share("Token retrieval")
 

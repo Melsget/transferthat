@@ -190,6 +190,116 @@ a { color: inherit; }
   letter-spacing: 0;
 }
 
+.compose-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.attach-file-button[hidden] {
+  display: none;
+}
+
+.attach-file-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.attach-file-button:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+}
+
+.attach-file-button:focus-visible,
+.file-remove-button:focus-visible {
+  outline: 3px solid rgba(79, 99, 217, 0.28);
+  outline-offset: 2px;
+}
+
+.file-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 15px 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+
+.file-selection[hidden] { display: none; }
+
+.file-selection-info {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.file-selection-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 18px;
+}
+
+.file-selection-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  color: var(--ink);
+  font-family: var(--sans);
+  letter-spacing: 0;
+}
+
+.file-selection-copy strong {
+  overflow: hidden;
+  max-width: min(55vw, 420px);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-selection-copy span {
+  color: var(--subtle);
+  font-size: 10px;
+}
+
+.file-remove-button {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--subtle);
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: 11px;
+}
+
+.file-remove-button:hover { color: var(--danger); }
+
+#share-text[hidden] { display: none; }
+
 #share-text {
   display: block;
   width: 100%;

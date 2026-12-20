@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from app.file_storage import (
+    FileStorageError,
     SupabaseFileStorage,
     cleanup_expired_files,
     sanitize_filename,
@@ -267,6 +268,76 @@ class SupabaseFileStorageTests(unittest.TestCase):
             "authorization",
             requests[0].headers,
         )
+
+    def test_private_download_returns_bytes_and_reports_progress(self):
+        requests = []
+        progress = []
+
+        def handle_request(request):
+            requests.append(request)
+            content = b"private file content"
+            return httpx.Response(
+                200,
+                content=content,
+                headers={"content-length": str(len(content))},
+            )
+
+        async def run():
+            client = httpx.AsyncClient(
+                transport=httpx.MockTransport(handle_request)
+            )
+            storage = SupabaseFileStorage(
+                "https://project.example",
+                "sb_secret_test-key",
+                "transferthat-files",
+                client=client,
+            )
+
+            async def on_progress(received, total):
+                progress.append((received, total))
+
+            content = await storage.download_object(
+                "files/private-file",
+                1024,
+                progress_callback=on_progress,
+            )
+            await storage.close()
+            return content
+
+        content = asyncio.run(run())
+
+        self.assertEqual(content, b"private file content")
+        self.assertEqual(
+            requests[0].url.path,
+            "/storage/v1/object/transferthat-files/files/private-file",
+        )
+        self.assertEqual(progress[-1], (len(content), len(content)))
+
+    def test_private_download_rejects_file_over_limit(self):
+        def handle_request(request):
+            return httpx.Response(
+                200,
+                content=b"0123456789",
+                headers={"content-length": "10"},
+            )
+
+        async def run():
+            client = httpx.AsyncClient(
+                transport=httpx.MockTransport(handle_request)
+            )
+            storage = SupabaseFileStorage(
+                "https://project.example",
+                "sb_secret_test-key",
+                "transferthat-files",
+                client=client,
+            )
+            try:
+                await storage.download_object("files/large", 5)
+            finally:
+                await storage.close()
+
+        with self.assertRaisesRegex(FileStorageError, "download limit"):
+            asyncio.run(run())
 
     def test_signed_url_expiry_is_clamped(self):
         requests = []

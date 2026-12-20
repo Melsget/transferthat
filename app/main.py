@@ -162,6 +162,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
             application.state.telegram = telegram
+            application.state.telegram_handler = TelegramHandler(
+                app_settings,
+                store,
+                application.state.shares,
+                telegram,
+                file_storage,
+            )
 
             # Match MelsgetBot's working webhook layout: Telegram POSTs
             # to the service root while normal browser GETs still serve the site.
@@ -199,6 +206,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         else:
             application.state.telegram = None
+            application.state.telegram_handler = None
 
             if (
                 app_settings.telegram_bot_token
@@ -214,6 +222,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
 
         yield
+
+        telegram_handler = getattr(
+            application.state,
+            "telegram_handler",
+            None,
+        )
+        if telegram_handler is not None:
+            await telegram_handler.close()
 
         if telegram:
             await telegram.close()
@@ -903,8 +919,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "shares",
             None,
         )
+        handler = getattr(
+            request.app.state,
+            "telegram_handler",
+            None,
+        )
 
-        if telegram is None or store is None or shares is None:
+        if (
+            telegram is None
+            or store is None
+            or shares is None
+            or handler is None
+        ):
             raise HTTPException(
                 status_code=503,
                 detail="Telegram integration is not ready.",
@@ -974,14 +1000,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "ok": True,
                     "duplicate": True,
                 }
-
-            handler = TelegramHandler(
-                app_settings,
-                store,
-                shares,
-                telegram,
-                getattr(request.app.state, "file_storage", None),
-            )
 
             await handler.handle_update(update)
 

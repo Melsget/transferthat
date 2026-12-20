@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
+import mimetypes
 import secrets
 import time
 from typing import Any
@@ -23,7 +25,7 @@ from app.security import (
     extract_share_token,
     fingerprint,
 )
-from app.sharing import ShareError, ShareService
+from app.sharing import ShareError, ShareService, TOKEN_PATTERN
 from app.storage import RedisStore, StorageError
 
 logger = logging.getLogger(__name__)
@@ -130,6 +132,7 @@ class TelegramClient:
         chat_id: int,
         text: str,
         reply_markup: dict[str, Any] | None = None,
+        reply_to_message_id: int | None = None,
     ) -> None:
         payload = {
             "chat_id": chat_id,
@@ -140,6 +143,12 @@ class TelegramClient:
 
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
+
+        if reply_to_message_id is not None:
+            payload["reply_parameters"] = {
+                "message_id": reply_to_message_id,
+                "allow_sending_without_reply": True,
+            }
 
         await self.call(
             "sendMessage",
@@ -159,13 +168,53 @@ class TelegramClient:
             },
         )
 
+    async def answer_callback_query(
+        self,
+        callback_query_id: str,
+        text: str | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "callback_query_id": callback_query_id,
+        }
+        if text:
+            payload["text"] = text
+
+        await self.call("answerCallbackQuery", payload)
+
+    async def edit_message_text(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+
+        await self.call("editMessageText", payload)
+
     async def send_document(
         self,
         chat_id: int,
         filename: str,
-        content: str,
+        content: str | bytes,
         caption: str,
     ) -> None:
+        is_text = isinstance(content, str)
+        file_bytes = content.encode("utf-8") if is_text else content
+        content_type = (
+            "text/plain; charset=utf-8"
+            if is_text
+            else mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        )
+
         try:
             response = await self._client.post(
                 f"{self._base_url}/sendDocument",
@@ -177,10 +226,11 @@ class TelegramClient:
                 files={
                     "document": (
                         filename,
-                        content.encode("utf-8"),
-                        "text/plain; charset=utf-8",
+                        file_bytes,
+                        content_type,
                     )
                 },
+                timeout=httpx.Timeout(120.0, connect=10.0),
             )
 
             response.raise_for_status()
@@ -212,7 +262,7 @@ class TelegramClient:
             {
                 "url": url,
                 "secret_token": secret_token,
-                "allowed_updates": ["message"],
+                "allowed_updates": ["message", "callback_query"],
             },
         )
 
@@ -242,6 +292,384 @@ class TelegramHandler:
         self.shares = shares
         self.telegram = telegram
         self.file_storage = file_storage
+        self._active_downloads: dict[
+            tuple[int, int],
+            tuple[str, asyncio.Task[None]],
+        ] = {}
+
+    async def close(self) -> None:
+        """Cancel active Telegram file deliveries during application shutdown."""
+        tasks = [
+            task
+            for _, task in self._active_downloads.values()
+        ]
+        for task in tasks:
+            task.cancel()
+
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        self._active_downloads.clear()
+
+    @staticmethod
+    def _progress_bar(percent: int) -> str:
+        bounded_percent = max(0, min(100, percent))
+        filled = bounded_percent // 5
+        return f"{'▓' * filled}{'░' * (20 - filled)} {bounded_percent}%"
+
+    @classmethod
+    def _download_status(
+        cls,
+        filename: str,
+        percent: int,
+        detail: str,
+    ) -> str:
+        safe_filename = html.escape(filename, quote=False)
+        return (
+            f"<b>{detail}</b>\n"
+            f"<code>{safe_filename}</code>\n\n"
+            f"<code>{cls._progress_bar(percent)}</code>"
+        )
+
+    @staticmethod
+    def _cancel_keyboard(token: str) -> dict[str, Any]:
+        return {
+            "inline_keyboard": [[
+                {
+                    "text": "✖ Cancel",
+                    "callback_data": f"cancel_file:{token}",
+                }
+            ]]
+        }
+
+    @staticmethod
+    def _remove_keyboard() -> dict[str, Any]:
+        return {"inline_keyboard": []}
+
+    async def _safe_edit_download_status(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
+        try:
+            await self.telegram.edit_message_text(
+                chat_id,
+                message_id,
+                text,
+                reply_markup=reply_markup,
+            )
+        except TelegramError:
+            logger.warning("Telegram download status message could not be updated.")
+
+    async def _handle_callback_query(
+        self,
+        callback_query: dict[str, Any],
+    ) -> None:
+        callback_id = callback_query.get("id")
+        data = callback_query.get("data")
+        message = callback_query.get("message")
+        user = callback_query.get("from")
+
+        if not isinstance(callback_id, str):
+            return
+
+        if not isinstance(message, dict) or not isinstance(user, dict):
+            await self.telegram.answer_callback_query(
+                callback_id,
+                "This action is only available in your private chat.",
+            )
+            return
+
+        chat = message.get("chat")
+        chat_id = chat.get("id") if isinstance(chat, dict) else None
+        message_id = message.get("message_id")
+
+        if (
+            not isinstance(chat, dict)
+            or chat.get("type") != "private"
+            or not isinstance(chat_id, int)
+            or not isinstance(message_id, int)
+            or user.get("id") != chat_id
+        ):
+            await self.telegram.answer_callback_query(
+                callback_id,
+                "This action is only available in your private chat.",
+            )
+            return
+
+        if isinstance(data, str) and data.startswith("download_file:"):
+            await self._start_file_download(
+                callback_id,
+                chat_id,
+                message_id,
+                data.partition(":")[2],
+            )
+            return
+
+        if isinstance(data, str) and data.startswith("cancel_file:"):
+            await self._cancel_file_download(
+                callback_id,
+                chat_id,
+                message_id,
+                data.partition(":")[2],
+            )
+            return
+
+        await self.telegram.answer_callback_query(
+            callback_id,
+            "This button is no longer available.",
+        )
+
+    async def _start_file_download(
+        self,
+        callback_id: str,
+        chat_id: int,
+        message_id: int,
+        token: str,
+    ) -> None:
+        await self.telegram.answer_callback_query(
+            callback_id,
+            "Preparing your download…",
+        )
+
+        if not TOKEN_PATTERN.fullmatch(token):
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                "This file share is not available.",
+                self._remove_keyboard(),
+            )
+            return
+
+        key = (chat_id, message_id)
+        active = self._active_downloads.get(key)
+        if active is not None and not active[1].done():
+            return
+
+        if self.file_storage is None:
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                "File downloads are temporarily unavailable.",
+                self._remove_keyboard(),
+            )
+            return
+
+        if not await self._allow_retrieval(chat_id):
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                "Too many download attempts. Please wait a minute and try again.",
+                self._remove_keyboard(),
+            )
+            return
+
+        try:
+            share = await self.shares.get_by_token(token)
+        except StorageError:
+            logger.exception("Telegram file download lookup failed.")
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                "The file share could not be checked. Please try again.",
+                self._remove_keyboard(),
+            )
+            return
+
+        if (
+            share is None
+            or share.get("type") != "file"
+            or int(share.get("expires_at", 0)) <= int(time.time())
+        ):
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                "This file share has expired or is unavailable.",
+                self._remove_keyboard(),
+            )
+            return
+
+        object_key = share.get("object_key")
+        file_size = share.get("file_size")
+        if (
+            not isinstance(object_key, str)
+            or not object_key.startswith("files/")
+            or not isinstance(file_size, int)
+            or file_size <= 0
+            or file_size > self.settings.max_file_size_bytes
+        ):
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                "The stored file details are invalid.",
+                self._remove_keyboard(),
+            )
+            return
+
+        allowed = await self.store.allow_request(
+            "tt:{limits}:file-downloads:monthly",
+            30 * 86400,
+            self.settings.file_download_monthly_limit,
+        )
+        if not allowed:
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                "The file download limit has been reached. Please try again later.",
+                self._remove_keyboard(),
+            )
+            return
+
+        filename = sanitize_filename(share.get("filename"))
+        await self.telegram.edit_message_text(
+            chat_id,
+            message_id,
+            self._download_status(filename, 0, "Preparing your file…"),
+            reply_markup=self._cancel_keyboard(token),
+        )
+
+        task = asyncio.create_task(
+            self._deliver_file_to_telegram(
+                key,
+                chat_id,
+                message_id,
+                token,
+                object_key,
+                filename,
+                file_size,
+            )
+        )
+        self._active_downloads[key] = (token, task)
+
+    async def _cancel_file_download(
+        self,
+        callback_id: str,
+        chat_id: int,
+        message_id: int,
+        token: str,
+    ) -> None:
+        await self.telegram.answer_callback_query(
+            callback_id,
+            "Cancelling download…",
+        )
+
+        active = self._active_downloads.get((chat_id, message_id))
+        if active is None or active[0] != token:
+            return
+
+        task = active[1]
+        if task.done():
+            return
+
+        task.cancel()
+        await self._safe_edit_download_status(
+            chat_id,
+            message_id,
+            "✖ <b>Download cancelled.</b>",
+            self._remove_keyboard(),
+        )
+
+    async def _deliver_file_to_telegram(
+        self,
+        key: tuple[int, int],
+        chat_id: int,
+        message_id: int,
+        token: str,
+        object_key: str,
+        filename: str,
+        expected_size: int,
+    ) -> None:
+        current_task = asyncio.current_task()
+        last_percent = 0
+
+        async def report_progress(received: int, total: int | None) -> None:
+            nonlocal last_percent
+            denominator = total or expected_size
+            if denominator <= 0:
+                return
+
+            percent = min(80, int(received * 80 / denominator))
+            percent = (percent // 10) * 10
+            if percent <= last_percent:
+                return
+
+            last_percent = percent
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                self._download_status(
+                    filename,
+                    percent,
+                    "Downloading your file…",
+                ),
+                reply_markup=self._cancel_keyboard(token),
+            )
+
+        try:
+            if self.file_storage is None:
+                raise FileStorageError("File storage is unavailable.")
+
+            content = await self.file_storage.download_object(
+                object_key,
+                self.settings.max_file_size_bytes,
+                progress_callback=report_progress,
+            )
+            if len(content) != expected_size:
+                raise FileStorageError(
+                    "The stored file size does not match its share record."
+                )
+
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                self._download_status(
+                    filename,
+                    90,
+                    "Sending file to Telegram…",
+                ),
+                reply_markup=self._cancel_keyboard(token),
+            )
+
+            await self.telegram.send_document(
+                chat_id,
+                filename,
+                content,
+                "<b>Transferred with TransferThat</b>",
+            )
+
+            # Once Telegram accepts the document, a late Cancel click must not
+            # overwrite a successful delivery with a cancelled status.
+            active = self._active_downloads.get(key)
+            if active is not None and active[1] is current_task:
+                self._active_downloads.pop(key, None)
+
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                self._download_status(
+                    filename,
+                    100,
+                    "✅ Download complete",
+                ),
+                self._remove_keyboard(),
+            )
+
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Telegram file delivery failed.")
+            await self._safe_edit_download_status(
+                chat_id,
+                message_id,
+                "The file could not be delivered. Please try again.",
+                self._remove_keyboard(),
+            )
+        finally:
+            active = self._active_downloads.get(key)
+            if active is not None and active[1] is current_task:
+                self._active_downloads.pop(key, None)
 
     @staticmethod
     def _get_file_attachment(message: dict[str, Any]) -> dict[str, Any] | None:
@@ -286,6 +714,7 @@ class TelegramHandler:
         self,
         chat_id: int,
         attachment: dict[str, Any],
+        reply_to_message_id: int | None = None,
     ) -> None:
         if self.file_storage is None:
             await self.telegram.send_message(
@@ -429,17 +858,23 @@ class TelegramHandler:
             reply_markup={
                 "inline_keyboard": [[
                     {
-                        "text": "Copy code",
-                        "copy_text": {"text": share["code"]},
+                        "text": "Copy link",
+                        "copy_text": {"text": share_url},
                     }
                 ]]
             },
+            reply_to_message_id=reply_to_message_id,
         )
 
     async def handle_update(
         self,
         update: dict[str, Any],
     ) -> None:
+        callback_query = update.get("callback_query")
+        if isinstance(callback_query, dict):
+            await self._handle_callback_query(callback_query)
+            return
+
         message = update.get("message")
 
         if not isinstance(message, dict):
@@ -456,7 +891,11 @@ class TelegramHandler:
 
         attachment = self._get_file_attachment(message)
         if attachment is not None:
-            await self._create_file_share(chat_id, attachment)
+            await self._create_file_share(
+                chat_id,
+                attachment,
+                reply_to_message_id=message.get("message_id"),
+            )
             return
 
         message_text = message.get("text") or message.get("caption")
@@ -571,13 +1010,14 @@ class TelegramHandler:
             reply_markup={
                 "inline_keyboard": [[
                     {
-                        "text": "Copy code",
+                        "text": "Copy link",
                         "copy_text": {
-                            "text": share["code"],
+                            "text": share_url,
                         },
                     }
                 ]],
             },
+            reply_to_message_id=message.get("message_id"),
         )
 
     async def _delete_incoming_message(
@@ -702,8 +1142,8 @@ class TelegramHandler:
                 reply_markup={
                     "inline_keyboard": [[
                         {
-                            "text": "Download file",
-                            "url": share_url,
+                            "text": "⬇️ Download to Telegram",
+                            "callback_data": f"download_file:{share['token']}",
                         }
                     ]]
                 },

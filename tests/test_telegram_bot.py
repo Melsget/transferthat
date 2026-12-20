@@ -1,13 +1,14 @@
 """Tests for automatic Telegram message recognition and responses."""
 
+import asyncio
 import os
 import time
 import unittest
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from app.config import Settings
-from app.telegram_bot import TelegramError, TelegramHandler
+from app.telegram_bot import TelegramClient, TelegramError, TelegramHandler
 
 
 TOKEN = "A" * 32
@@ -111,9 +112,34 @@ class FakeFileStorage:
 
     def __init__(self):
         self.objects = {}
+        self.downloads = []
+        self.block_download = False
+        self.download_started = asyncio.Event()
+        self.download_release = asyncio.Event()
 
     async def upload_object(self, object_key, content):
         self.objects[object_key] = content
+
+    async def download_object(
+        self,
+        object_key,
+        maximum_size,
+        progress_callback=None,
+    ):
+        self.downloads.append((object_key, maximum_size))
+        self.download_started.set()
+
+        if self.block_download:
+            await self.download_release.wait()
+
+        content = self.objects.get(object_key, b"retrieved file bytes")
+        if len(content) > maximum_size:
+            raise RuntimeError("Fake file exceeds maximum size.")
+
+        if progress_callback is not None:
+            await progress_callback(len(content), len(content))
+
+        return content
 
     async def delete_object(self, object_key):
         self.objects.pop(object_key, None)
@@ -138,10 +164,28 @@ class FakeTelegram:
         if self.delete_fails:
             raise TelegramError("Simulated deletion failure")
 
-    async def send_message(self, chat_id, text, reply_markup=None):
+    async def send_message(
+        self,
+        chat_id,
+        text,
+        reply_markup=None,
+        reply_to_message_id=None,
+    ):
         self.events.append(
-            ("message", chat_id, text, reply_markup)
+            ("message", chat_id, text, reply_markup, reply_to_message_id)
         )
+
+    async def answer_callback_query(self, callback_query_id, text=None):
+        self.events.append(("callback_answer", callback_query_id, text))
+
+    async def edit_message_text(
+        self,
+        chat_id,
+        message_id,
+        text,
+        reply_markup=None,
+    ):
+        self.events.append(("edit", chat_id, message_id, text, reply_markup))
 
     async def send_document(
         self,
@@ -206,6 +250,13 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stored_record["filename"], "report.pdf")
         self.assertEqual(stored_record["file_size"], len(b"sample file bytes"))
         self.assertIn("File share created", self.telegram.events[-1][2])
+        self.assertEqual(self.telegram.events[-1][4], 10)
+        copy_button = self.telegram.events[-1][3]["inline_keyboard"][0][0]
+        self.assertEqual(copy_button["text"], "Copy link")
+        self.assertEqual(
+            copy_button["copy_text"]["text"],
+            f"{self.settings.public_base_url}/s/{TOKEN}",
+        )
 
     async def test_oversized_telegram_document_is_rejected_before_download(self):
         update = self.make_update(None)
@@ -248,8 +299,12 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         reply_markup = self.telegram.events[-1][3]
         button = reply_markup["inline_keyboard"][0][0]
 
-        self.assertEqual(button["text"], "Copy code")
-        self.assertEqual(button["copy_text"]["text"], CODE)
+        self.assertEqual(button["text"], "Copy link")
+        self.assertEqual(
+            button["copy_text"]["text"],
+            f"{self.settings.public_base_url}/s/{TOKEN}",
+        )
+        self.assertEqual(self.telegram.events[-1][4], 10)
 
     async def test_external_url_creates_share(self):
         await self.handler.handle_update(
@@ -365,7 +420,7 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.telegram.events[-1][2],
         )
 
-    async def test_file_share_retrieval_returns_download_link(self):
+    async def test_file_share_retrieval_returns_download_button(self):
         file_share = {
             "type": "file",
             "token": TOKEN,
@@ -388,11 +443,99 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("report.pdf", self.telegram.events[-1][2])
         button = self.telegram.events[-1][3]["inline_keyboard"][0][0]
-        self.assertEqual(button["text"], "Download file")
-        self.assertEqual(
-            button["url"],
-            f"{self.settings.public_base_url}/s/{TOKEN}",
+        self.assertEqual(button["text"], "⬇️ Download to Telegram")
+        self.assertEqual(button["callback_data"], f"download_file:{TOKEN}")
+        self.assertNotIn("url", button)
+
+    def make_callback_update(self, data, message_id=77, user_id=12345):
+        return {
+            "update_id": 2000,
+            "callback_query": {
+                "id": "callback-query-id",
+                "from": {"id": user_id},
+                "message": {
+                    "message_id": message_id,
+                    "chat": {"id": 12345, "type": "private"},
+                },
+                "data": data,
+            },
+        }
+
+    def set_file_share(self):
+        file_share = {
+            "type": "file",
+            "token": TOKEN,
+            "code": CODE,
+            "object_key": "files/retrieved-file",
+            "filename": "report.pdf",
+            "file_size": len(b"retrieved file bytes"),
+            "created_at": int(time.time()),
+            "expires_at": int(time.time()) + 1800,
+        }
+        self.shares.by_code[CODE] = file_share
+        self.shares.by_token[TOKEN] = file_share
+
+    async def test_download_callback_sends_file_to_chat_with_progress(self):
+        self.set_file_share()
+
+        await self.handler.handle_update(
+            self.make_callback_update(f"download_file:{TOKEN}")
         )
+        for _ in range(5):
+            if any(event[0] == "document" for event in self.telegram.events):
+                break
+            await asyncio.sleep(0)
+
+        self.assertEqual(
+            self.file_storage.downloads,
+            [("files/retrieved-file", self.settings.max_file_size_bytes)],
+        )
+        document = next(
+            event for event in self.telegram.events
+            if event[0] == "document"
+        )
+        self.assertEqual(document[2], "report.pdf")
+        self.assertEqual(document[3], b"retrieved file bytes")
+        edits = [event for event in self.telegram.events if event[0] == "edit"]
+        self.assertTrue(any("100%" in event[3] for event in edits))
+        self.assertIn("Download complete", edits[-1][3])
+        self.assertEqual(edits[-1][4], {"inline_keyboard": []})
+
+    async def test_cancel_callback_stops_download_and_edits_original_message(self):
+        self.set_file_share()
+        self.file_storage.block_download = True
+
+        await self.handler.handle_update(
+            self.make_callback_update(f"download_file:{TOKEN}")
+        )
+        await self.file_storage.download_started.wait()
+
+        active = self.handler._active_downloads[(12345, 77)]
+        await self.handler.handle_update(
+            self.make_callback_update(f"cancel_file:{TOKEN}")
+        )
+        with self.assertRaises(asyncio.CancelledError):
+            await active[1]
+
+        self.assertFalse(
+            any(event[0] == "document" for event in self.telegram.events)
+        )
+        edits = [event for event in self.telegram.events if event[0] == "edit"]
+        self.assertIn("Download cancelled", edits[-1][3])
+        self.assertEqual(edits[-1][4], {"inline_keyboard": []})
+
+    async def test_callback_from_another_user_cannot_download(self):
+        self.set_file_share()
+
+        await self.handler.handle_update(
+            self.make_callback_update(
+                f"download_file:{TOKEN}",
+                user_id=99999,
+            )
+        )
+
+        self.assertEqual(self.file_storage.downloads, [])
+        self.assertFalse(self.handler._active_downloads)
 
     async def test_missing_share_returns_unavailable_message(self):
         self.shares.by_code.pop(CODE)
@@ -463,6 +606,45 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.shares.created_texts,
             ["Forwarded message caption"],
         )
+
+
+class TelegramClientTests(unittest.IsolatedAsyncioTestCase):
+
+    async def test_webhook_subscribes_to_callback_queries(self):
+        telegram = TelegramClient("test-token")
+        telegram.call = AsyncMock()
+
+        await telegram.set_webhook(
+            "https://transferthat.example",
+            "webhook-secret",
+        )
+
+        payload = telegram.call.await_args.args[1]
+        self.assertEqual(
+            payload["allowed_updates"],
+            ["message", "callback_query"],
+        )
+        await telegram.close()
+
+    async def test_send_message_uses_native_reply_parameters(self):
+        telegram = TelegramClient("test-token")
+        telegram.call = AsyncMock()
+
+        await telegram.send_message(
+            12345,
+            "Share created",
+            reply_to_message_id=88,
+        )
+
+        payload = telegram.call.await_args.args[1]
+        self.assertEqual(
+            payload["reply_parameters"],
+            {
+                "message_id": 88,
+                "allow_sending_without_reply": True,
+            },
+        )
+        await telegram.close()
 
 
 if __name__ == "__main__":

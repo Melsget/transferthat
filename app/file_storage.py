@@ -6,6 +6,7 @@ import logging
 import re
 import time
 import unicodedata
+from collections.abc import Awaitable, Callable
 from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
@@ -107,6 +108,56 @@ class SupabaseFileStorage:
             raise FileStorageError(
                 "The file storage service could not save this file."
             ) from exc
+
+    async def download_object(
+        self,
+        object_key: str,
+        maximum_size: int,
+        progress_callback: Callable[[int, int | None], Awaitable[None]] | None = None,
+    ) -> bytes:
+        """Download one private object, enforcing the limit while streaming."""
+        content = bytearray()
+
+        try:
+            async with self._client.stream(
+                "GET",
+                self._object_url(object_key),
+                headers=self._headers,
+                timeout=httpx.Timeout(120.0, connect=10.0),
+            ) as response:
+                response.raise_for_status()
+
+                try:
+                    total_size = int(response.headers.get("content-length", ""))
+                except (TypeError, ValueError):
+                    total_size = None
+
+                if total_size is not None and total_size > maximum_size:
+                    raise FileStorageError(
+                        "The stored file exceeds the configured download limit."
+                    )
+
+                async for chunk in response.aiter_bytes():
+                    if len(content) + len(chunk) > maximum_size:
+                        raise FileStorageError(
+                            "The stored file exceeds the configured download limit."
+                        )
+
+                    content.extend(chunk)
+
+                    if progress_callback is not None:
+                        await progress_callback(len(content), total_size)
+
+        except httpx.HTTPError as exc:
+            logger.exception("Supabase Storage file download failed.")
+            raise FileStorageError(
+                "The file storage service could not provide this file."
+            ) from exc
+
+        if not content:
+            raise FileStorageError("The stored file is empty.")
+
+        return bytes(content)
 
     async def create_download_url(
         self,

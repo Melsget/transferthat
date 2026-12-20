@@ -1,5 +1,6 @@
 """Route-level tests for file retrieval and direct download redirects."""
 
+import logging
 import os
 import time
 import unittest
@@ -104,6 +105,29 @@ class FileRouteTests(unittest.IsolatedAsyncioTestCase):
             [("files/private-object", "report final.pdf", 300)],
         )
         self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_httpx_request_logs_do_not_emit_urls_at_info_level(self):
+        self.assertEqual(
+            logging.getLogger("httpx").getEffectiveLevel(),
+            logging.WARNING,
+        )
+        self.assertEqual(
+            logging.getLogger("httpcore").getEffectiveLevel(),
+            logging.WARNING,
+        )
+
+    async def test_health_endpoint_accepts_get_and_head(self):
+        get_response = await self.client.get("/health")
+        head_response = await self.client.head("/health")
+
+        self.assertEqual(get_response.status_code, 200)
+        self.assertEqual(get_response.text, "ok")
+        self.assertEqual(head_response.status_code, 200)
+
+    async def test_root_accepts_monitoring_head_probe(self):
+        response = await self.client.head("/")
+
+        self.assertEqual(response.status_code, 200)
 
     async def test_code_retrieval_returns_original_file_share_link(self):
         response = await self.client.post(

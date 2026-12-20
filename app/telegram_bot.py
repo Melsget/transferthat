@@ -473,9 +473,12 @@ class TelegramHandler:
         if content in {"/start", "/help"}:
             await self.telegram.send_message(
                 chat_id,
-                "<b>TransferThat</b>\n\n"
-                "Send me text and I will create a temporary share.\n"
-                "Send one of our share links or a numeric code to retrieve text or files.\n\n"
+                "<b>TransferThat</b>\n"
+                "Move content between Telegram and your other devices.\n\n"
+                "<b>Send to create a share</b>\n"
+                "Text, links, files, photos, videos, audio or voice messages.\n\n"
+                "<b>Send to retrieve a share</b>\n"
+                "A TransferThat link or numeric code.\n\n"
                 f"Shares expire automatically after "
                 f"{self._format_remaining(self.settings.share_ttl_seconds)}.",
             )

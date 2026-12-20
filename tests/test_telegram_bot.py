@@ -435,10 +435,14 @@ class TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
             1,
         )
 
-        self.assertIn(
-            "TransferThat",
-            self.telegram.events[0][2],
-        )
+        start_text = self.telegram.events[0][2]
+        self.assertIn("TransferThat", start_text)
+        self.assertIn("files", start_text)
+        self.assertIn("photos", start_text)
+        self.assertIn("videos", start_text)
+        self.assertIn("voice messages", start_text)
+        self.assertIn("numeric code", start_text)
+        self.assertNotIn("Send me text and I will create", start_text)
 
     async def test_forwarded_caption_can_create_share(self):
         update = {

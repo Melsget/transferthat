@@ -6,7 +6,7 @@ import logging
 import re
 import time
 import unicodedata
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 
@@ -40,6 +40,31 @@ class SupabaseFileStorage:
         bucket: str,
         client: httpx.AsyncClient | None = None,
     ) -> None:
+        try:
+            parsed_url = urlsplit(project_url)
+            hostname = parsed_url.hostname
+            parsed_url.port
+        except ValueError:
+            hostname = None
+            parsed_url = None
+
+        if (
+            parsed_url is None
+            or parsed_url.scheme not in {"http", "https"}
+            or not parsed_url.netloc
+            or not hostname
+            or any(character.isspace() for character in parsed_url.netloc)
+            or any(character in hostname for character in "<>{}")
+            or parsed_url.username
+            or parsed_url.password
+            or parsed_url.path not in {"", "/"}
+            or parsed_url.query
+            or parsed_url.fragment
+        ):
+            raise ValueError(
+                "SUPABASE_URL must be an HTTP or HTTPS project origin."
+            )
+
         self.bucket = bucket
         self._storage_url = f"{project_url.rstrip('/')}/storage/v1"
         self._headers = {

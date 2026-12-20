@@ -52,7 +52,85 @@ class SupabaseSettingsTests(unittest.TestCase):
             "legacy-service-role-jwt",
         )
 
+    def test_scheme_less_project_host_is_normalized(self):
+        from app.config import Settings
+
+        values = {
+            "PUBLIC_BASE_URL": "https://transferthat.example",
+            "SUPABASE_URL": "project.supabase.co",
+            "SUPABASE_SECRET_KEY": "sb_secret_test",
+        }
+
+        with patch.dict("os.environ", values, clear=True):
+            settings = Settings.from_environment()
+
+        self.assertEqual(
+            settings.supabase_url,
+            "https://project.supabase.co",
+        )
+        self.assertTrue(settings.file_storage_is_configured)
+
+    def test_project_reference_is_normalized_to_project_url(self):
+        from app.config import Settings
+
+        values = {
+            "PUBLIC_BASE_URL": "https://transferthat.example",
+            "SUPABASE_URL": "abcdefghijklmnopqrst",
+            "SUPABASE_SECRET_KEY": "sb_secret_test",
+        }
+
+        with patch.dict("os.environ", values, clear=True):
+            settings = Settings.from_environment()
+
+        self.assertEqual(
+            settings.supabase_url,
+            "https://abcdefghijklmnopqrst.supabase.co",
+        )
+        self.assertTrue(settings.file_storage_is_configured)
+
+    def test_environment_assignment_line_is_accepted(self):
+        from app.config import Settings
+
+        values = {
+            "PUBLIC_BASE_URL": "https://transferthat.example",
+            "SUPABASE_URL": "SUPABASE_URL=https://project.supabase.co",
+            "SUPABASE_SECRET_KEY": "sb_secret_test",
+        }
+
+        with patch.dict("os.environ", values, clear=True):
+            settings = Settings.from_environment()
+
+        self.assertEqual(
+            settings.supabase_url,
+            "https://project.supabase.co",
+        )
+        self.assertTrue(settings.file_storage_is_configured)
+
+    def test_invalid_supabase_url_disables_file_storage(self):
+        from app.config import Settings
+
+        values = {
+            "PUBLIC_BASE_URL": "https://transferthat.example",
+            "SUPABASE_URL": "https://project.supabase.co/dashboard/project",
+            "SUPABASE_SECRET_KEY": "sb_secret_test",
+        }
+
+        with patch.dict("os.environ", values, clear=True):
+            settings = Settings.from_environment()
+
+        self.assertFalse(settings.supabase_url_is_valid)
+        self.assertFalse(settings.file_storage_is_configured)
+
+
 class SupabaseFileStorageTests(unittest.TestCase):
+
+    def test_invalid_project_url_is_rejected_before_requests(self):
+        with self.assertRaisesRegex(ValueError, "SUPABASE_URL"):
+            SupabaseFileStorage(
+                "project-ref",
+                "test-secret",
+                "transferthat-files",
+            )
 
     def test_filename_removes_paths_and_control_characters(self):
         self.assertEqual(

@@ -49,6 +49,11 @@ from app.telegram_bot import (
 )
 
 
+# HTTPX logs complete request URLs at INFO. Telegram embeds the bot token in
+# its API URL path, so keep transport URLs out of production logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 logging.basicConfig(level=logging.INFO)
 
 logger = logging.getLogger(__name__)
@@ -137,10 +142,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 logger.exception(
                     "Supabase Storage could not be initialized; file sharing is disabled."
                 )
+        elif app_settings.supabase_url and not app_settings.supabase_url_is_valid:
+            application.state.file_storage = None
+            logger.warning(
+                "File sharing is disabled because SUPABASE_URL is invalid. "
+                "Set it to the Supabase project origin, such as "
+                "https://<project-ref>.supabase.co."
+            )
         else:
             application.state.file_storage = None
             logger.info(
-                "File sharing is disabled until Supabase Storage is configured."
+                "File sharing is disabled until Supabase URL, secret key "
+                "and Storage bucket are configured."
             )
 
         if app_settings.telegram_is_configured and store:
@@ -392,6 +405,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             )
 
+    @application.api_route(
+        "/health",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    async def health_check() -> PlainTextResponse:
+        return PlainTextResponse("ok")
+
     @application.get(
         "/",
         include_in_schema=False,
@@ -406,6 +427,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(
             APP_DIR / "templates" / "index.html"
         )
+
+    @application.head("/", include_in_schema=False)
+    async def homepage_head() -> PlainTextResponse:
+        # Monitoring HEAD probes should not trigger expiry cleanup or load the page.
+        return PlainTextResponse("")
 
     @application.get(
         "/s/{token}",

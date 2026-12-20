@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -25,6 +26,26 @@ def _read_int(name: str, default: int, minimum: int, maximum: int) -> int:
         )
 
     return value
+
+
+def _normalize_supabase_url(raw_value: str) -> str:
+    """Normalize common Supabase URL input formats without exposing values."""
+    value = raw_value.strip()
+
+    # Accept a copied KEY=value line as well as the value alone.
+    if value.startswith("SUPABASE_URL="):
+        value = value.partition("=")[2].strip().strip("\"'")
+
+    if not value:
+        return ""
+
+    if "://" not in value:
+        # Supabase project references can be used in place of the full URL.
+        if re.fullmatch(r"[A-Za-z0-9]{20}", value):
+            value = f"{value}.supabase.co"
+        value = f"https://{value}"
+
+    return value.rstrip("/")
 
 
 @dataclass(frozen=True)
@@ -72,9 +93,32 @@ class Settings:
         return bool(self.redis_rest_url and self.redis_rest_token)
 
     @property
+    def supabase_url_is_valid(self) -> bool:
+        """Whether the Supabase setting is a clean HTTP(S) project origin."""
+        try:
+            parsed_url = urlsplit(self.supabase_url)
+            hostname = parsed_url.hostname
+            parsed_url.port  # Validate an optional port without using it.
+        except ValueError:
+            return False
+
+        return bool(
+            parsed_url.scheme in {"http", "https"}
+            and parsed_url.netloc
+            and hostname
+            and not any(character.isspace() for character in parsed_url.netloc)
+            and not any(character in hostname for character in "<>{}")
+            and not parsed_url.username
+            and not parsed_url.password
+            and parsed_url.path in {"", "/"}
+            and not parsed_url.query
+            and not parsed_url.fragment
+        )
+
+    @property
     def file_storage_is_configured(self) -> bool:
         return bool(
-            self.supabase_url
+            self.supabase_url_is_valid
             and self.supabase_secret_key
             and self.supabase_storage_bucket
         )
@@ -149,7 +193,9 @@ class Settings:
                 "MAX_TEXT_LENGTH", 20000, 100, 100000
             ),
 
-            supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
+            supabase_url=_normalize_supabase_url(
+                os.getenv("SUPABASE_URL", "")
+            ),
             supabase_secret_key=(
                 os.getenv("SUPABASE_SECRET_KEY", "").strip()
                 or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
